@@ -73,3 +73,44 @@ export interface AuthStatus {
   snaptrade_user_id: string;
   broker_count: number;
 }
+
+export interface Order {
+  id: string;
+  ticker: string;
+  description: string;
+  asset_type: string;
+  action: "BUY" | "SELL" | string;
+  order_type: string;
+  status: string;
+  total_quantity: number;
+  filled_quantity: number;
+  execution_price: number | null;
+  limit_price: number | null;
+  total_value: number | null;
+  time_placed: string | null;
+  time_executed: string | null;
+  account_id: string;
+  account_name: string;
+  option_type: string | null;
+  strike_price: number | null;
+  expiry_date: string | null;
+}
+
+export interface Note {
+  id: string;
+  ticker: string;
+  account_id: string | null;
+  note_text: string | null;
+  comment: string | null;
+  updated_at: string;
+}
+
+export interface Group {
+  id: string;
+  account_id: string;
+  name: string;
+  color: string;
+  description: string | null;
+  created_at: string;
+  tickers: string[];
+}

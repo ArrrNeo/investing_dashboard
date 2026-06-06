@@ -1,4 +1,4 @@
-import type { Account, PortfolioResponse, BrokerConnection, AuthStatus } from "./types";
+import type { Account, PortfolioResponse, BrokerConnection, AuthStatus, Order, Note, Group } from "./types";
 
 // Empty base — all /api/* calls are proxied to the backend by Next.js rewrites.
 // This means only port 3000 needs to be open to the browser.
@@ -69,5 +69,27 @@ export const api = {
       request<{ status: string }>(`/api/brokers/connections/${authId}`, {
         method: "DELETE",
       }),
+  },
+  orders: {
+    forAccount: (accountId: string) =>
+      request<Order[]>(`/api/orders/${accountId}`),
+    all: () => request<Order[]>("/api/orders/ALL/accounts"),
+  },
+  notes: {
+    list: () => request<Note[]>("/api/notes"),
+    upsert: (body: { ticker: string; account_id?: string | null; note_text?: string; comment?: string }) =>
+      request<Note>("/api/notes", { method: "POST", body: JSON.stringify(body) }),
+    delete: (id: string) => request<void>(`/api/notes/${id}`, { method: "DELETE" }),
+  },
+  groups: {
+    list: (accountId?: string) =>
+      request<Group[]>(`/api/groups${accountId ? `?account_id=${accountId}` : ""}`),
+    create: (body: { account_id: string; name: string; color: string; description?: string }) =>
+      request<Group>("/api/groups", { method: "POST", body: JSON.stringify(body) }),
+    update: (id: string, body: { name?: string; color?: string; description?: string }) =>
+      request<Group>(`/api/groups/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+    delete: (id: string) => request<void>(`/api/groups/${id}`, { method: "DELETE" }),
+    assign: (body: { ticker: string; account_id: string; group_id?: string | null }) =>
+      request<{ status: string }>("/api/groups/assign", { method: "POST", body: JSON.stringify(body) }),
   },
 };

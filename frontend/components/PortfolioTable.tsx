@@ -1,11 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import type { Position } from "@/lib/types";
+import { useState, useRef } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import type { Position, Group } from "@/lib/types";
 
 interface Props {
   positions: Position[];
   showAccount?: boolean;
+  groups?: Group[];       // available groups for assignment dropdown
 }
 
 type SortKey = keyof Position;
@@ -89,6 +92,77 @@ function TypeBadge({ type }: { type: string }) {
   );
 }
 
+// ── Inline note editor ───────────────────────────────────────────────────────
+
+function NoteCell({ pos, onSaved }: { pos: Position; onSaved: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [val, setVal]         = useState(pos.note ?? "");
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.notes.upsert({ ticker: pos.ticker, account_id: pos.account_id, note_text: val }),
+    onSuccess: onSaved,
+  });
+
+  if (!editing) {
+    return (
+      <button
+        onClick={() => { setEditing(true); setTimeout(() => ref.current?.focus(), 50); }}
+        className="w-full text-left"
+      >
+        {pos.note
+          ? <span className="text-xs text-gray-300 line-clamp-1">{pos.note}</span>
+          : <span className="text-xs text-gray-600 hover:text-gray-400">+ add note</span>}
+      </button>
+    );
+  }
+  return (
+    <div className="space-y-1">
+      <textarea
+        ref={ref}
+        value={val}
+        onChange={e => setVal(e.target.value)}
+        rows={2}
+        className="w-full rounded border border-gray-700 bg-gray-800 px-2 py-1 text-xs outline-none focus:border-indigo-500 resize-none"
+      />
+      <div className="flex gap-1">
+        <button
+          onClick={() => { save.mutate(); setEditing(false); }}
+          className="rounded bg-indigo-600 px-2 py-0.5 text-xs hover:bg-indigo-500"
+        >Save</button>
+        <button onClick={() => setEditing(false)} className="rounded px-2 py-0.5 text-xs text-gray-400 hover:bg-gray-800">Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+// ── Group assignment cell ────────────────────────────────────────────────────
+
+function GroupCell({ pos, groups, onChanged }: { pos: Position; groups: Group[]; onChanged: () => void }) {
+  const assign = useMutation({
+    mutationFn: (groupId: string | null) =>
+      api.groups.assign({ ticker: pos.ticker, account_id: pos.account_id, group_id: groupId }),
+    onSuccess: onChanged,
+  });
+
+  const accountGroups = groups.filter(g => g.account_id === pos.account_id);
+
+  return (
+    <select
+      value={pos.group_id ?? ""}
+      onChange={e => assign.mutate(e.target.value || null)}
+      className="w-full rounded border border-transparent bg-transparent text-xs outline-none hover:border-gray-700 focus:border-indigo-500 focus:bg-gray-800 cursor-pointer"
+      style={{ color: pos.group_color ?? undefined }}
+    >
+      <option value="">— no group —</option>
+      {accountGroups.map(g => (
+        <option key={g.id} value={g.id} style={{ color: g.color }}>{g.name}</option>
+      ))}
+    </select>
+  );
+}
+
 // ── Column config ────────────────────────────────────────────────────────────
 
 const ALL_COLUMNS = [
@@ -107,13 +181,18 @@ const ALL_COLUMNS = [
   { key: "one_week_change",  label: "1W",      default: false, always: false as const },
   { key: "one_month_change", label: "1M",      default: false, always: false as const },
   { key: "one_year_change",  label: "1Y",      default: true,  always: false as const },
+  { key: "group_name",       label: "Group",   default: true,  always: false as const },
+  { key: "note",             label: "Note",    default: false, always: false as const },
 ] as const;
 
 type ColKey = typeof ALL_COLUMNS[number]["key"];
 
 // ── Main component ───────────────────────────────────────────────────────────
 
-export function PortfolioTable({ positions, showAccount = false }: Props) {
+export function PortfolioTable({ positions, showAccount = false, groups = [] }: Props) {
+  const qc = useQueryClient();
+  const invalidate = () => qc.invalidateQueries({ queryKey: ["portfolio"] });
+
   const [sortKey, setSortKey]   = useState<SortKey>("market_value");
   const [sortDir, setSortDir]   = useState<"asc" | "desc">("desc");
   const [filter, setFilter]     = useState("");
@@ -235,6 +314,8 @@ export function PortfolioTable({ positions, showAccount = false }: Props) {
               {col("one_week_change")  && <Th label="1W" k="one_week_change" />}
               {col("one_month_change") && <Th label="1M" k="one_month_change" />}
               {col("one_year_change")  && <Th label="1Y" k="one_year_change" />}
+              {col("group_name") && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Group</th>}
+              {col("note")       && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 min-w-[140px]">Note</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-800">
@@ -270,6 +351,20 @@ export function PortfolioTable({ positions, showAccount = false }: Props) {
                 {col("one_week_change")  && <td className="px-3 py-2"><ChgCell value={pos.one_week_change} /></td>}
                 {col("one_month_change") && <td className="px-3 py-2"><ChgCell value={pos.one_month_change} /></td>}
                 {col("one_year_change")  && <td className="px-3 py-2"><ChgCell value={pos.one_year_change} /></td>}
+                {col("group_name") && (
+                  <td className="px-3 py-2 min-w-[110px]">
+                    {groups.length > 0
+                      ? <GroupCell pos={pos} groups={groups} onChanged={invalidate} />
+                      : pos.group_name
+                        ? <span className="rounded-full px-2 py-0.5 text-xs font-medium" style={{ backgroundColor: pos.group_color + "33", color: pos.group_color ?? undefined }}>{pos.group_name}</span>
+                        : <span className="text-xs text-gray-600">—</span>}
+                  </td>
+                )}
+                {col("note") && (
+                  <td className="px-3 py-2 min-w-[140px]">
+                    <NoteCell pos={pos} onSaved={invalidate} />
+                  </td>
+                )}
               </tr>
             ))}
             {sorted.length === 0 && (

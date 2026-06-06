@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from models.orm_models import AppUser
+from sqlalchemy.orm import Session
+from models.database import get_db
+from models.orm_models import AppUser, Note, Group, PositionGroup
 from models.schemas import Position, PortfolioResponse
 from services.auth_service import get_current_user, decrypt_secret
 from services.snaptrade_service import snaptrade
@@ -70,22 +72,54 @@ def _parse_position(raw: dict, account_id: str, account_name: str) -> Position |
     )
 
 
+def _merge_user_data(positions: list[Position], user_id: str, db: Session) -> list[Position]:
+    """Merge SQLite notes and group assignments into positions."""
+    notes = {
+        (n.ticker, n.account_id): n
+        for n in db.query(Note).filter(Note.user_id == user_id).all()
+    }
+    assignments: dict[tuple, PositionGroup] = {}
+    for pg in (db.query(PositionGroup).join(Group)
+               .filter(Group.user_id == user_id).all()):
+        assignments[(pg.ticker, pg.account_id)] = pg
+
+    result = []
+    for pos in positions:
+        note = notes.get((pos.ticker, pos.account_id)) or notes.get((pos.ticker, None))
+        pg   = assignments.get((pos.ticker, pos.account_id))
+        updates: dict = {}
+        if note:
+            if note.note_text:
+                updates["note"] = note.note_text
+            if note.comment:
+                updates["comment"] = note.comment
+        if pg:
+            updates["group_id"]    = pg.group_id
+            updates["group_name"]  = pg.group.name
+            updates["group_color"] = pg.group.color
+        result.append(pos.model_copy(update=updates) if updates else pos)
+    return result
+
+
 def _build_response(
     account_id: str,
     account_name: str,
     positions: list[Position],
     background_tasks: BackgroundTasks,
+    user_id: str,
+    db: Session,
 ) -> PortfolioResponse:
-    enriched = enrich_positions(positions, background_tasks)
-    total_value = sum(p.market_value for p in enriched)
-    total_pnl   = sum(p.unrealized_pnl for p in enriched)
+    enriched  = enrich_positions(positions, background_tasks)
+    with_data = _merge_user_data(enriched, user_id, db)
+    total_value = sum(p.market_value for p in with_data)
+    total_pnl   = sum(p.unrealized_pnl for p in with_data)
     return PortfolioResponse(
         account_id=account_id,
         account_name=account_name,
-        positions=enriched,
+        positions=with_data,
         total_market_value=round(total_value, 2),
         total_unrealized_pnl=round(total_pnl, 2),
-        position_count=len(enriched),
+        position_count=len(with_data),
         last_updated=datetime.now(timezone.utc),
     )
 
@@ -95,6 +129,7 @@ def get_portfolio(
     account_id: str,
     background_tasks: BackgroundTasks,
     current_user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     user_secret = decrypt_secret(current_user.snaptrade_user_secret)
 
@@ -120,13 +155,14 @@ def get_portfolio(
         raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
 
     positions = [p for raw in raw_positions if (p := _parse_position(raw, account_id, account_name))]
-    return _build_response(account_id, account_name, positions, background_tasks)
+    return _build_response(account_id, account_name, positions, background_tasks, current_user.id, db)
 
 
 @router.get("/ALL/accounts", response_model=PortfolioResponse)
 def get_all_portfolios(
     background_tasks: BackgroundTasks,
     current_user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     user_secret = decrypt_secret(current_user.snaptrade_user_secret)
 
@@ -152,4 +188,4 @@ def get_all_portfolios(
         except Exception:
             continue
 
-    return _build_response("ALL", "All Accounts", all_positions, background_tasks)
+    return _build_response("ALL", "All Accounts", all_positions, background_tasks, current_user.id, db)

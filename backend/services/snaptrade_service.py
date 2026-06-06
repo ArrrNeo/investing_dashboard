@@ -84,13 +84,15 @@ class SnapTradeService:
 
     # --- Orders ---
 
-    def get_orders(self, user_id: str, user_secret: str, account_id: str) -> list[dict]:
+    def get_orders(self, user_id: str, user_secret: str, account_id: str, state: str = "all") -> list[dict]:
         resp = self.client.account_information.get_user_account_orders(
             user_id=user_id,
             user_secret=user_secret,
             account_id=account_id,
+            state=state,
         )
-        return resp.body or []
+        body = resp.body or []
+        return body if isinstance(body, list) else body.get("results", [])
 
 
 snaptrade = SnapTradeService()

@@ -104,3 +104,81 @@ class PortfolioResponse(BaseModel):
     total_unrealized_pnl: float
     position_count: int
     last_updated: datetime
+
+
+# --- Orders ---
+
+class Order(BaseModel):
+    id: str
+    ticker: str
+    description: str
+    asset_type: str           # stock | etf | option | crypto
+    action: str               # BUY | SELL
+    order_type: str           # Market | Limit | Stop | StopLimit
+    status: str               # EXECUTED | CANCELED | PENDING | PARTIAL | etc.
+    total_quantity: float
+    filled_quantity: float
+    execution_price: Optional[float] = None
+    limit_price: Optional[float] = None
+    total_value: Optional[float] = None   # execution_price * filled_quantity
+    time_placed: Optional[datetime] = None
+    time_executed: Optional[datetime] = None
+    account_id: str
+    account_name: str
+    # Option fields
+    option_type: Optional[str] = None
+    strike_price: Optional[float] = None
+    expiry_date: Optional[str] = None
+
+
+# --- Notes ---
+
+class NoteUpsert(BaseModel):
+    ticker: str
+    account_id: Optional[str] = None   # None = global (applies to all accounts)
+    note_text: Optional[str] = None
+    comment: Optional[str] = None
+
+
+class NoteOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    ticker: str
+    account_id: Optional[str]
+    note_text: Optional[str]
+    comment: Optional[str]
+    updated_at: datetime
+
+
+# --- Groups ---
+
+class GroupCreate(BaseModel):
+    account_id: str
+    name: str
+    color: str = "#6366f1"
+    description: Optional[str] = None
+
+
+class GroupUpdate(BaseModel):
+    name: Optional[str] = None
+    color: Optional[str] = None
+    description: Optional[str] = None
+
+
+class GroupOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    account_id: str
+    name: str
+    color: str
+    description: Optional[str]
+    created_at: datetime
+    tickers: list[str] = []
+
+
+class GroupAssign(BaseModel):
+    ticker: str
+    account_id: str
+    group_id: Optional[str] = None   # None = remove from any group
