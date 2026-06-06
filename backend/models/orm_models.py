@@ -1,0 +1,108 @@
+import uuid
+from datetime import datetime, timezone
+from sqlalchemy import String, Float, Boolean, DateTime, ForeignKey, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from models.database import Base
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _uuid() -> str:
+    return str(uuid.uuid4())
+
+
+class AppUser(Base):
+    __tablename__ = "app_users"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    username: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    hashed_password: Mapped[str] = mapped_column(String, nullable=False)
+    snaptrade_user_id: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    snaptrade_user_secret: Mapped[str] = mapped_column(String, nullable=False)  # Fernet-encrypted
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    broker_connections: Mapped[list["BrokerConnection"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    notes: Mapped[list["Note"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    groups: Mapped[list["Group"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+
+class BrokerConnection(Base):
+    __tablename__ = "broker_connections"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("app_users.id"), nullable=False)
+    authorization_id: Mapped[str] = mapped_column(String, nullable=False)  # SnapTrade auth UUID
+    broker_slug: Mapped[str] = mapped_column(String, nullable=False)  # e.g. "ROBINHOOD"
+    broker_name: Mapped[str] = mapped_column(String, nullable=False)   # e.g. "Robinhood"
+    status: Mapped[str] = mapped_column(String, default="active")      # active | error | disconnected
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    user: Mapped["AppUser"] = relationship(back_populates="broker_connections")
+
+    __table_args__ = (UniqueConstraint("user_id", "authorization_id"),)
+
+
+class Note(Base):
+    __tablename__ = "notes"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("app_users.id"), nullable=False)
+    ticker: Mapped[str] = mapped_column(String, nullable=False)
+    account_id: Mapped[str | None] = mapped_column(String, nullable=True)  # None = global
+    note_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+    user: Mapped["AppUser"] = relationship(back_populates="notes")
+
+    __table_args__ = (UniqueConstraint("user_id", "ticker", "account_id"),)
+
+
+class Group(Base):
+    __tablename__ = "groups"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("app_users.id"), nullable=False)
+    account_id: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    color: Mapped[str] = mapped_column(String, default="#6366f1")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    user: Mapped["AppUser"] = relationship(back_populates="groups")
+    position_assignments: Mapped[list["PositionGroup"]] = relationship(back_populates="group", cascade="all, delete-orphan")
+
+
+class PositionGroup(Base):
+    __tablename__ = "position_groups"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    group_id: Mapped[str] = mapped_column(String, ForeignKey("groups.id"), nullable=False)
+    ticker: Mapped[str] = mapped_column(String, nullable=False)
+    account_id: Mapped[str] = mapped_column(String, nullable=False)
+
+    group: Mapped["Group"] = relationship(back_populates="position_assignments")
+
+    __table_args__ = (UniqueConstraint("group_id", "ticker", "account_id"),)
+
+
+class HistoricalSnapshot(Base):
+    __tablename__ = "historical_snapshots"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("app_users.id"), nullable=False)
+    ticker: Mapped[str] = mapped_column(String, nullable=False)
+    date: Mapped[str] = mapped_column(String, nullable=False)  # ISO date "2025-01-15"
+    open: Mapped[float | None] = mapped_column(Float, nullable=True)
+    high: Mapped[float | None] = mapped_column(Float, nullable=True)
+    low: Mapped[float | None] = mapped_column(Float, nullable=True)
+    close: Mapped[float | None] = mapped_column(Float, nullable=True)
+    volume: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pe_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    market_value: Mapped[float | None] = mapped_column(Float, nullable=True)  # position value that day
+    unrealized_pnl: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    __table_args__ = (UniqueConstraint("user_id", "ticker", "date"),)

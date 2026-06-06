@@ -1,0 +1,33 @@
+# Secrets & credentials — never commit these
+secrets.json
+backend/.fernet.key
+backend/.jwt_secret
+backend/.admin_creds
+
+# Database
+backend/portfolio.db
+backend/*.db
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+
+# Root-level pip freeze (venv artifact, not the pinned backend deps)
+/requirements.txt
+
+# Logs
+logs/
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/.env.local
+frontend/.env*.local
+
+# OS
+.DS_Store
+Thumbs.db

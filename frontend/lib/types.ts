@@ -1,0 +1,75 @@
+export interface Account {
+  id: string;
+  name: string;
+  number: string;
+  institution_name: string;
+  broker_name: string;
+  total_value: number;
+  cash_value: number;
+  authorization_id: string;
+}
+
+export interface Position {
+  ticker: string;
+  description: string;
+  asset_type: "stock" | "etf" | "option" | "adr" | "crypto" | "other";
+  units: number;
+  price: number;
+  market_value: number;
+  average_purchase_price: number;
+  unrealized_pnl: number;
+  unrealized_pnl_pct: number;
+  account_id: string;
+  account_name: string;
+  // Option fields
+  option_type: string | null;
+  strike_price: number | null;
+  expiry_date: string | null;
+  days_to_expiry: number | null;
+  // Phase 2 enrichment
+  pe_ratio: number | null;
+  ps_ratio: number | null;
+  week_52_high: number | null;
+  week_52_low: number | null;
+  rsi: number | null;
+  sector: string | null;
+  industry: string | null;
+  prev_close: number | null;
+  day_change_pct: number | null;
+  one_week_change: number | null;
+  one_month_change: number | null;
+  one_year_change: number | null;
+  // Phase 3 user data
+  group_id: string | null;
+  group_name: string | null;
+  group_color: string | null;
+  note: string | null;
+  comment: string | null;
+  earned_premium: number | null;
+}
+
+export interface PortfolioResponse {
+  account_id: string;
+  account_name: string;
+  positions: Position[];
+  total_market_value: number;
+  total_unrealized_pnl: number;
+  position_count: number;
+  last_updated: string;
+}
+
+export interface BrokerConnection {
+  id: string;
+  authorization_id: string;
+  broker_slug: string;
+  broker_name: string;
+  status: string;
+  connected_at: string;
+}
+
+export interface AuthStatus {
+  id: string;
+  username: string;
+  snaptrade_user_id: string;
+  broker_count: number;
+}

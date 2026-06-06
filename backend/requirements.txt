@@ -1,0 +1,10 @@
+fastapi>=0.111.0
+uvicorn[standard]>=0.29.0
+snaptrade-python-sdk==11.0.202
+sqlalchemy>=2.0.0
+pydantic-settings>=2.3.0
+httpx>=0.27.0
+python-jose[cryptography]>=3.3.0
+cryptography>=42.0.0
+python-multipart>=0.0.9
+apscheduler>=3.10.0
