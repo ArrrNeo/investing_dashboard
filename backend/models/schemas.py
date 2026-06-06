@@ -182,3 +182,21 @@ class GroupAssign(BaseModel):
     ticker: str
     account_id: str
     group_id: Optional[str] = None   # None = remove from any group
+
+
+# --- Historical / Charts ---
+
+class HistoricalBar(BaseModel):
+    date: str          # "2025-01-15"
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    rsi: Optional[float] = None
+
+class PositionSnapshot(BaseModel):
+    date: str
+    market_value: float
+    unrealized_pnl: float
+    close: Optional[float] = None

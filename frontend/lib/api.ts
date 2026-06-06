@@ -1,4 +1,4 @@
-import type { Account, PortfolioResponse, BrokerConnection, AuthStatus, Order, Note, Group } from "./types";
+import type { Account, PortfolioResponse, BrokerConnection, AuthStatus, Order, Note, Group, HistoricalBar, PositionSnapshot } from "./types";
 
 // Empty base — all /api/* calls are proxied to the backend by Next.js rewrites.
 // This means only port 3000 needs to be open to the browser.
@@ -91,5 +91,11 @@ export const api = {
     delete: (id: string) => request<void>(`/api/groups/${id}`, { method: "DELETE" }),
     assign: (body: { ticker: string; account_id: string; group_id?: string | null }) =>
       request<{ status: string }>("/api/groups/assign", { method: "POST", body: JSON.stringify(body) }),
+  },
+  historical: {
+    price: (ticker: string, days = 365) =>
+      request<HistoricalBar[]>(`/api/historical/${ticker}/price?days=${days}`),
+    position: (ticker: string, days = 365) =>
+      request<PositionSnapshot[]>(`/api/historical/${ticker}/position?days=${days}`),
   },
 };

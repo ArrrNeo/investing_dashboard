@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
+import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Position, Group } from "@/lib/types";
@@ -322,7 +323,13 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
             {sorted.map((pos, i) => (
               <tr key={`${pos.ticker}-${pos.account_id}-${i}`} className="hover:bg-gray-900/50 transition-colors">
                 <td className="px-3 py-2">
-                  <div className="font-medium">{pos.ticker}</div>
+                  {pos.asset_type !== "option" ? (
+                    <Link href={`/charts/${pos.ticker}`} className="font-medium hover:text-indigo-400 transition-colors">
+                      {pos.ticker}
+                    </Link>
+                  ) : (
+                    <div className="font-medium">{pos.ticker}</div>
+                  )}
                   <div className="max-w-[160px] truncate text-xs text-gray-400">
                     {pos.asset_type === "option"
                       ? `${pos.option_type} $${pos.strike_price} ${pos.expiry_date?.slice(0, 10)} (${pos.days_to_expiry}d)`

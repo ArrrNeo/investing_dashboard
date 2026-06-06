@@ -105,6 +105,23 @@ export interface Note {
   updated_at: string;
 }
 
+export interface HistoricalBar {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  rsi: number | null;
+}
+
+export interface PositionSnapshot {
+  date: string;
+  market_value: number;
+  unrealized_pnl: number;
+  close: number | null;
+}
+
 export interface Group {
   id: string;
   account_id: string;
