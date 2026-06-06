@@ -9,117 +9,211 @@ interface Props {
 }
 
 type SortKey = keyof Position;
-type SortDir = "asc" | "desc";
 
-function fmtUsd(n: number) {
-  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
+// ── Formatters ──────────────────────────────────────────────────────────────
+
+function usd(n: number | null | undefined, decimals = 2) {
+  if (n == null) return "—";
+  return new Intl.NumberFormat("en-US", {
+    style: "currency", currency: "USD", minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+  }).format(n);
 }
 
-function fmtPct(n: number) {
+function pct(n: number | null | undefined) {
+  if (n == null) return "—";
   return `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
 }
 
-function fmtUnits(n: number) {
+function units(n: number) {
   return n % 1 === 0 ? n.toString() : n.toFixed(4);
 }
 
-function PnlCell({ value, pct }: { value: number; pct: number }) {
+// ── Sub-components ───────────────────────────────────────────────────────────
+
+function PnlCell({ value, p }: { value: number; p: number }) {
   const pos = value >= 0;
   return (
     <div className={pos ? "text-emerald-400" : "text-red-400"}>
-      <div>{fmtUsd(value)}</div>
-      <div className="text-xs opacity-75">{fmtPct(pct)}</div>
+      <div className="tabular-nums">{usd(value)}</div>
+      <div className="text-xs opacity-70">{pct(p)}</div>
+    </div>
+  );
+}
+
+function ChgCell({ value }: { value: number | null }) {
+  if (value == null) return <span className="text-gray-600">—</span>;
+  return <span className={`tabular-nums ${value >= 0 ? "text-emerald-400" : "text-red-400"}`}>{pct(value)}</span>;
+}
+
+function RsiCell({ value }: { value: number | null }) {
+  if (value == null) return <span className="text-gray-600">—</span>;
+  const color =
+    value <= 35 ? "text-emerald-400" :
+    value >= 75 ? "text-red-400" :
+    value >= 65 ? "text-amber-400" : "text-gray-300";
+  return <span className={`tabular-nums font-medium ${color}`}>{value.toFixed(1)}</span>;
+}
+
+function WeekRange({ lo, hi, current }: { lo: number | null; hi: number | null; current: number }) {
+  if (!lo || !hi || hi <= lo) return <span className="text-gray-600">—</span>;
+  const pct = Math.min(Math.max((current - lo) / (hi - lo), 0), 1);
+  return (
+    <div className="min-w-[80px] space-y-0.5">
+      <div className="relative h-1.5 w-full rounded-full bg-gray-700">
+        <div
+          className="absolute top-0 h-full w-1.5 -translate-x-1/2 rounded-full bg-indigo-400"
+          style={{ left: `${pct * 100}%` }}
+        />
+      </div>
+      <div className="flex justify-between text-[10px] text-gray-500">
+        <span>{usd(lo, 0)}</span>
+        <span>{usd(hi, 0)}</span>
+      </div>
     </div>
   );
 }
 
 function TypeBadge({ type }: { type: string }) {
   const colors: Record<string, string> = {
-    stock: "bg-blue-900 text-blue-300",
-    etf: "bg-purple-900 text-purple-300",
-    option: "bg-amber-900 text-amber-300",
-    crypto: "bg-orange-900 text-orange-300",
-    adr: "bg-teal-900 text-teal-300",
+    stock: "bg-blue-900/60 text-blue-300",
+    etf: "bg-purple-900/60 text-purple-300",
+    option: "bg-amber-900/60 text-amber-300",
+    crypto: "bg-orange-900/60 text-orange-300",
+    adr: "bg-teal-900/60 text-teal-300",
     other: "bg-gray-800 text-gray-400",
   };
   return (
-    <span className={`rounded px-1.5 py-0.5 text-xs font-medium uppercase ${colors[type] ?? colors.other}`}>
+    <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${colors[type] ?? colors.other}`}>
       {type}
     </span>
   );
 }
 
-export function PortfolioTable({ positions, showAccount = false }: Props) {
-  const [sortKey, setSortKey] = useState<SortKey>("market_value");
-  const [sortDir, setSortDir] = useState<SortDir>("desc");
-  const [filter, setFilter] = useState("");
+// ── Column config ────────────────────────────────────────────────────────────
 
-  function handleSort(key: SortKey) {
-    if (key === sortKey) {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    } else {
-      setSortKey(key);
-      setSortDir("desc");
-    }
+const ALL_COLUMNS = [
+  { key: "ticker",       label: "Ticker",      default: true,  always: true  as const },
+  { key: "asset_type",   label: "Type",        default: true,  always: false as const },
+  { key: "account_name", label: "Account",     default: false, always: false as const },
+  { key: "units",        label: "Units",       default: true,  always: false as const },
+  { key: "price",        label: "Price",       default: true,  always: false as const },
+  { key: "day_change_pct", label: "Day %",     default: true,  always: false as const },
+  { key: "average_purchase_price", label: "Avg Cost", default: true, always: false as const },
+  { key: "market_value", label: "Value",       default: true,  always: false as const },
+  { key: "unrealized_pnl", label: "P&L",       default: true,  always: true  as const },
+  { key: "rsi",          label: "RSI",         default: true,  always: false as const },
+  { key: "week_52",      label: "52-Wk Range", default: true,  always: false as const },
+  { key: "sector",       label: "Sector",      default: false, always: false as const },
+  { key: "one_week_change",  label: "1W",      default: false, always: false as const },
+  { key: "one_month_change", label: "1M",      default: false, always: false as const },
+  { key: "one_year_change",  label: "1Y",      default: true,  always: false as const },
+] as const;
+
+type ColKey = typeof ALL_COLUMNS[number]["key"];
+
+// ── Main component ───────────────────────────────────────────────────────────
+
+export function PortfolioTable({ positions, showAccount = false }: Props) {
+  const [sortKey, setSortKey]   = useState<SortKey>("market_value");
+  const [sortDir, setSortDir]   = useState<"asc" | "desc">("desc");
+  const [filter, setFilter]     = useState("");
+  const [showColPicker, setShowColPicker] = useState(false);
+  const [visibleCols, setVisibleCols]     = useState<Set<ColKey>>(
+    () => new Set(ALL_COLUMNS.filter(c => c.default).map(c => c.key))
+  );
+
+  // Force-show account column when showAccount=true
+  const effectiveCols = showAccount
+    ? new Set([...visibleCols, "account_name" as ColKey])
+    : visibleCols;
+
+  function toggleCol(key: ColKey) {
+    setVisibleCols(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
   }
 
-  const filtered = positions.filter((p) => {
+  function handleSort(key: SortKey) {
+    setSortKey(prev => {
+      setSortDir(prev === key ? d => d === "asc" ? "desc" : "asc" : () => "desc");
+      return key;
+    });
+  }
+
+  const filtered = positions.filter(p => {
     if (!filter) return true;
     const q = filter.toLowerCase();
     return p.ticker.toLowerCase().includes(q) || p.description.toLowerCase().includes(q);
   });
 
   const sorted = [...filtered].sort((a, b) => {
-    const av = a[sortKey] ?? 0;
-    const bv = b[sortKey] ?? 0;
+    const av = a[sortKey] ?? (typeof a[sortKey] === "number" ? -Infinity : "");
+    const bv = b[sortKey] ?? (typeof b[sortKey] === "number" ? -Infinity : "");
     const cmp = av < bv ? -1 : av > bv ? 1 : 0;
     return sortDir === "asc" ? cmp : -cmp;
   });
 
   const totalValue = positions.reduce((s, p) => s + p.market_value, 0);
-  const totalPnl = positions.reduce((s, p) => s + p.unrealized_pnl, 0);
+  const totalPnl   = positions.reduce((s, p) => s + p.unrealized_pnl, 0);
 
   function Th({ label, k }: { label: string; k: SortKey }) {
     const active = sortKey === k;
     return (
-      <th
-        className="cursor-pointer select-none whitespace-nowrap px-3 py-2 text-left text-xs font-medium text-gray-400 hover:text-gray-200"
-        onClick={() => handleSort(k)}
-      >
-        {label}
-        {active && <span className="ml-1">{sortDir === "asc" ? "↑" : "↓"}</span>}
+      <th className="cursor-pointer select-none whitespace-nowrap px-3 py-2 text-left text-xs font-medium text-gray-400 hover:text-gray-200"
+        onClick={() => handleSort(k)}>
+        {label}{active && <span className="ml-1 opacity-60">{sortDir === "asc" ? "↑" : "↓"}</span>}
       </th>
     );
   }
+
+  const col = (k: ColKey) => effectiveCols.has(k);
 
   return (
     <div className="space-y-3">
       {/* Summary bar */}
       <div className="flex flex-wrap gap-6 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3">
-        <div>
-          <div className="text-xs text-gray-400">Positions</div>
-          <div className="text-lg font-semibold">{positions.length}</div>
-        </div>
-        <div>
-          <div className="text-xs text-gray-400">Market Value</div>
-          <div className="text-lg font-semibold">{fmtUsd(totalValue)}</div>
-        </div>
+        <div><div className="text-xs text-gray-400">Positions</div><div className="text-lg font-semibold">{positions.length}</div></div>
+        <div><div className="text-xs text-gray-400">Market Value</div><div className="text-lg font-semibold">{usd(totalValue, 0)}</div></div>
         <div>
           <div className="text-xs text-gray-400">Unrealized P&amp;L</div>
-          <div className={`text-lg font-semibold ${totalPnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-            {fmtUsd(totalPnl)}
-          </div>
+          <div className={`text-lg font-semibold ${totalPnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>{usd(totalPnl, 0)}</div>
         </div>
       </div>
 
-      {/* Filter */}
-      <input
-        type="text"
-        placeholder="Filter by ticker or name…"
-        value={filter}
-        onChange={(e) => setFilter(e.target.value)}
-        className="w-full max-w-xs rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500"
-      />
+      {/* Controls */}
+      <div className="flex flex-wrap items-center gap-3">
+        <input
+          type="text" placeholder="Filter by ticker or name…" value={filter}
+          onChange={e => setFilter(e.target.value)}
+          className="w-52 rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500"
+        />
+        <div className="relative">
+          <button
+            onClick={() => setShowColPicker(v => !v)}
+            className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700"
+          >
+            Columns ▾
+          </button>
+          {showColPicker && (
+            <div className="absolute left-0 top-full z-10 mt-1 w-48 rounded-lg border border-gray-700 bg-gray-900 p-2 shadow-xl">
+              {ALL_COLUMNS.filter(c => !c.always).map(c => (
+                <label key={c.key} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-gray-800">
+                  <input
+                    type="checkbox"
+                    checked={effectiveCols.has(c.key)}
+                    onChange={() => toggleCol(c.key)}
+                    className="accent-indigo-500"
+                  />
+                  {c.label}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+        <span className="text-xs text-gray-500">{sorted.length} of {positions.length} shown</span>
+      </div>
 
       {/* Table */}
       <div className="overflow-x-auto rounded-lg border border-gray-800">
@@ -127,63 +221,59 @@ export function PortfolioTable({ positions, showAccount = false }: Props) {
           <thead className="border-b border-gray-800 bg-gray-900">
             <tr>
               <Th label="Ticker" k="ticker" />
-              <Th label="Type" k="asset_type" />
-              {showAccount && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Account</th>}
-              <Th label="Units" k="units" />
-              <Th label="Price" k="price" />
-              <Th label="Avg Cost" k="average_purchase_price" />
-              <Th label="Market Value" k="market_value" />
-              <Th label="Unrealized P&L" k="unrealized_pnl" />
-              <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Details</th>
+              {col("asset_type")   && <Th label="Type" k="asset_type" />}
+              {col("account_name") && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Account</th>}
+              {col("units")        && <Th label="Units" k="units" />}
+              {col("price")        && <Th label="Price" k="price" />}
+              {col("day_change_pct") && <Th label="Day %" k="day_change_pct" />}
+              {col("average_purchase_price") && <Th label="Avg Cost" k="average_purchase_price" />}
+              {col("market_value") && <Th label="Value" k="market_value" />}
+              {col("unrealized_pnl") && <Th label="P&L" k="unrealized_pnl" />}
+              {col("rsi")          && <Th label="RSI" k="rsi" />}
+              {col("week_52")      && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">52-Wk</th>}
+              {col("sector")       && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Sector</th>}
+              {col("one_week_change")  && <Th label="1W" k="one_week_change" />}
+              {col("one_month_change") && <Th label="1M" k="one_month_change" />}
+              {col("one_year_change")  && <Th label="1Y" k="one_year_change" />}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-800">
             {sorted.map((pos, i) => (
-              <tr key={`${pos.ticker}-${pos.account_id}-${i}`} className="hover:bg-gray-900/50">
+              <tr key={`${pos.ticker}-${pos.account_id}-${i}`} className="hover:bg-gray-900/50 transition-colors">
                 <td className="px-3 py-2">
                   <div className="font-medium">{pos.ticker}</div>
-                  <div className="max-w-[180px] truncate text-xs text-gray-400">{pos.description}</div>
+                  <div className="max-w-[160px] truncate text-xs text-gray-400">
+                    {pos.asset_type === "option"
+                      ? `${pos.option_type} $${pos.strike_price} ${pos.expiry_date?.slice(0, 10)} (${pos.days_to_expiry}d)`
+                      : pos.description}
+                  </div>
                 </td>
-                <td className="px-3 py-2">
-                  <TypeBadge type={pos.asset_type} />
-                </td>
-                {showAccount && (
-                  <td className="px-3 py-2 text-xs text-gray-400">{pos.account_name}</td>
+                {col("asset_type")   && <td className="px-3 py-2"><TypeBadge type={pos.asset_type} /></td>}
+                {col("account_name") && <td className="px-3 py-2 text-xs text-gray-400">{pos.account_name}</td>}
+                {col("units")        && <td className="px-3 py-2 tabular-nums">{units(pos.units)}</td>}
+                {col("price")        && <td className="px-3 py-2 tabular-nums">{usd(pos.price)}</td>}
+                {col("day_change_pct") && <td className="px-3 py-2"><ChgCell value={pos.day_change_pct} /></td>}
+                {col("average_purchase_price") && (
+                  <td className="px-3 py-2 tabular-nums">{pos.average_purchase_price ? usd(pos.average_purchase_price) : "—"}</td>
                 )}
-                <td className="px-3 py-2 tabular-nums">{fmtUnits(pos.units)}</td>
-                <td className="px-3 py-2 tabular-nums">{fmtUsd(pos.price)}</td>
-                <td className="px-3 py-2 tabular-nums">
-                  {pos.average_purchase_price ? fmtUsd(pos.average_purchase_price) : "—"}
-                </td>
-                <td className="px-3 py-2 tabular-nums font-medium">{fmtUsd(pos.market_value)}</td>
-                <td className="px-3 py-2 tabular-nums">
-                  {pos.average_purchase_price ? (
-                    <PnlCell value={pos.unrealized_pnl} pct={pos.unrealized_pnl_pct} />
-                  ) : (
-                    <span className="text-gray-500">—</span>
-                  )}
-                </td>
-                <td className="px-3 py-2 text-xs text-gray-400">
-                  {pos.asset_type === "option" && (
-                    <div>
-                      <span className={pos.option_type === "CALL" ? "text-emerald-400" : "text-red-400"}>
-                        {pos.option_type}
-                      </span>
-                      {" "}${pos.strike_price} exp {pos.expiry_date?.slice(0, 10)}
-                      {pos.days_to_expiry != null && (
-                        <span className="ml-1 text-gray-500">({pos.days_to_expiry}d)</span>
-                      )}
-                    </div>
-                  )}
-                </td>
+                {col("market_value") && <td className="px-3 py-2 tabular-nums font-medium">{usd(pos.market_value)}</td>}
+                {col("unrealized_pnl") && (
+                  <td className="px-3 py-2">
+                    {pos.average_purchase_price
+                      ? <PnlCell value={pos.unrealized_pnl} p={pos.unrealized_pnl_pct} />
+                      : <span className="text-gray-500">—</span>}
+                  </td>
+                )}
+                {col("rsi")     && <td className="px-3 py-2"><RsiCell value={pos.rsi} /></td>}
+                {col("week_52") && <td className="px-3 py-2"><WeekRange lo={pos.week_52_low} hi={pos.week_52_high} current={pos.price} /></td>}
+                {col("sector")  && <td className="px-3 py-2 text-xs text-gray-400">{pos.sector ?? "—"}</td>}
+                {col("one_week_change")  && <td className="px-3 py-2"><ChgCell value={pos.one_week_change} /></td>}
+                {col("one_month_change") && <td className="px-3 py-2"><ChgCell value={pos.one_month_change} /></td>}
+                {col("one_year_change")  && <td className="px-3 py-2"><ChgCell value={pos.one_year_change} /></td>}
               </tr>
             ))}
             {sorted.length === 0 && (
-              <tr>
-                <td colSpan={9} className="px-3 py-8 text-center text-gray-500">
-                  No positions found
-                </td>
-              </tr>
+              <tr><td colSpan={20} className="px-3 py-10 text-center text-gray-500">No positions found</td></tr>
             )}
           </tbody>
         </table>
