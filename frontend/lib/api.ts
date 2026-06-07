@@ -48,6 +48,19 @@ export async function login(username: string, password: string): Promise<string>
 export const api = {
   auth: {
     status: () => request<AuthStatus>("/api/auth/status"),
+    register: async (username: string, password: string): Promise<string> => {
+      const res = await fetch(`${BASE_URL}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      if (!res.ok) {
+        const body = await res.text();
+        throw new Error(body || res.statusText);
+      }
+      const data = await res.json();
+      return data.access_token;
+    },
   },
   accounts: {
     list: () => request<Account[]>("/api/accounts"),

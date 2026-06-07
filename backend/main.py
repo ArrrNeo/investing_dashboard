@@ -25,7 +25,7 @@ def _daily_snapshot():
     today = datetime.now(pytz.timezone("America/New_York")).strftime("%Y-%m-%d")
     db = SessionLocal()
     try:
-        for user in db.query(AppUser).filter(AppUser.is_active == True).all():
+        for user in db.query(AppUser).filter(AppUser.is_active).all():
             try:
                 secret = decrypt_secret(user.snaptrade_user_secret)
                 accounts_list = snaptrade.get_accounts(user.snaptrade_user_id, secret)

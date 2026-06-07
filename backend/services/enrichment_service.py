@@ -8,7 +8,6 @@ Pattern: cache-first + background fill.
      will be cached and appear enriched.
 """
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from fastapi import BackgroundTasks
 
 from models.schemas import Position
@@ -61,7 +60,6 @@ def enrich_positions(
 def _fill_cache(tickers: list[str], ticker_price: dict[str, float]) -> None:
     """Fetch aggs + details for each ticker sequentially (rate-limited inside polygon service)."""
     for ticker in tickers:
-        price = ticker_price.get(ticker, 0.0)
         try:
             polygon.get_aggs(ticker)
         except Exception as e:

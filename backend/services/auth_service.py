@@ -1,5 +1,3 @@
-import secrets as _secrets
-from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException, status
@@ -15,14 +13,10 @@ from models.orm_models import AppUser
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
-# Fernet key for encrypting SnapTrade user_secret at rest
-_FERNET_KEY_PATH = Path(__file__).parent.parent / ".fernet.key"
-
 
 def get_fernet() -> Fernet:
-    if not _FERNET_KEY_PATH.exists():
-        _FERNET_KEY_PATH.write_bytes(Fernet.generate_key())
-    return Fernet(_FERNET_KEY_PATH.read_bytes())
+    # Key is always available — config.py ensures it's set (env var, file, or auto-generated)
+    return Fernet(settings.FERNET_KEY.encode())
 
 
 def encrypt_secret(value: str) -> str:
@@ -67,7 +61,7 @@ def get_current_user(
     except JWTError:
         raise exc
 
-    user = db.query(AppUser).filter(AppUser.id == user_id, AppUser.is_active == True).first()
+    user = db.query(AppUser).filter(AppUser.id == user_id, AppUser.is_active).first()
     if not user:
         raise exc
     return user

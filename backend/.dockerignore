@@ -1,0 +1,13 @@
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.db
+*.db-shm
+*.db-wal
+.jwt_secret
+.fernet.key
+.admin_creds
+cache/polygon/
+logs/
+.env

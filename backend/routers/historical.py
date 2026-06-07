@@ -1,13 +1,12 @@
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, BackgroundTasks
 from sqlalchemy.orm import Session
 
 from models.database import get_db
 from models.orm_models import AppUser, HistoricalSnapshot
 from models.schemas import HistoricalBar, PositionSnapshot
-from services.auth_service import get_current_user, decrypt_secret
+from services.auth_service import get_current_user
 from services.polygon_service import polygon, PolygonService
-from services.snaptrade_service import snaptrade
 
 router = APIRouter(prefix="/api/historical", tags=["historical"])
 

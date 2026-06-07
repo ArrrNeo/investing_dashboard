@@ -28,6 +28,14 @@ frontend/.next/
 frontend/.env.local
 frontend/.env*.local
 
+# Docker / deployment
+.env
+!.env.example
+
+# Alembic compiled
+backend/alembic/__pycache__/
+backend/alembic/versions/__pycache__/
+
 # OS
 .DS_Store
 Thumbs.db

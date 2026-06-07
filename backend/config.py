@@ -4,6 +4,7 @@ import secrets
 from pathlib import Path
 from typing import Optional
 from pydantic_settings import BaseSettings
+from cryptography.fernet import Fernet
 
 # Load secrets.json into env vars before Settings instantiation
 _secrets_path = Path(__file__).parent.parent / "secrets.json"
@@ -13,12 +14,19 @@ if _secrets_path.exists():
             if isinstance(_v, (str, int, float)):
                 os.environ.setdefault(_k, str(_v))
 
-# Auto-generate a persistent JWT secret on first run
-_jwt_key_path = Path(__file__).parent / ".jwt_secret"
-if not _jwt_key_path.exists():
-    _jwt_key_path.write_text(secrets.token_hex(32))
+# JWT secret: env var > persisted file > auto-generate + save to file
+if not os.environ.get("JWT_SECRET_KEY"):
+    _jwt_key_path = Path(__file__).parent / ".jwt_secret"
+    if not _jwt_key_path.exists():
+        _jwt_key_path.write_text(secrets.token_hex(32))
+    os.environ["JWT_SECRET_KEY"] = _jwt_key_path.read_text().strip()
 
-os.environ.setdefault("JWT_SECRET_KEY", _jwt_key_path.read_text().strip())
+# Fernet key: env var > persisted file > auto-generate + save to file
+if not os.environ.get("FERNET_KEY"):
+    _fernet_key_path = Path(__file__).parent / ".fernet.key"
+    if not _fernet_key_path.exists():
+        _fernet_key_path.write_bytes(Fernet.generate_key())
+    os.environ["FERNET_KEY"] = _fernet_key_path.read_bytes().decode()
 
 
 class Settings(BaseSettings):
@@ -41,12 +49,17 @@ class Settings(BaseSettings):
     # App
     DATABASE_URL: str = "sqlite:///./portfolio.db"
     JWT_SECRET_KEY: str
+    FERNET_KEY: str
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_MINUTES: int = 10080  # 7 days
     CORS_ORIGINS: list[str] = [
         "http://localhost:3000",
         "http://192.168.4.42:3000",
     ]
+    # Phase 5: Redis (optional — file cache used if not set)
+    REDIS_URL: Optional[str] = None
+    # Phase 5: open registration for new app users (default off)
+    REGISTRATION_OPEN: bool = False
 
     model_config = {"extra": "ignore"}
 

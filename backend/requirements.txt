@@ -9,3 +9,8 @@ cryptography>=42.0.0
 python-multipart>=0.0.9
 apscheduler>=3.10.0
 pytz>=2024.1
+# Phase 5: PostgreSQL + Redis + migrations
+psycopg2-binary>=2.9.9
+redis>=5.0.0
+alembic>=1.13.0
+bcrypt>=4.0.0

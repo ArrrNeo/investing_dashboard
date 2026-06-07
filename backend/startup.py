@@ -64,10 +64,10 @@ def seed_from_secrets(db: Session) -> None:
 
     db.commit()
     print(f"\n{'='*60}")
-    print(f"[startup] Admin user created.")
-    print(f"  Username : admin")
+    print("[startup] Admin user created.")
+    print("  Username : admin")
     print(f"  Password : {admin_password}")
-    print(f"  (saved to backend/.admin_creds)")
+    print("  (saved to backend/.admin_creds)")
     print(f"{'='*60}\n")
 
 
