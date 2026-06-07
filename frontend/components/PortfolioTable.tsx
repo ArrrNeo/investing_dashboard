@@ -179,11 +179,14 @@ const ALL_COLUMNS = [
   { key: "rsi",          label: "RSI",         default: true,  always: false as const },
   { key: "week_52",      label: "52-Wk Range", default: true,  always: false as const },
   { key: "sector",       label: "Sector",      default: false, always: false as const },
-  { key: "one_week_change",  label: "1W",      default: false, always: false as const },
-  { key: "one_month_change", label: "1M",      default: false, always: false as const },
-  { key: "one_year_change",  label: "1Y",      default: true,  always: false as const },
-  { key: "group_name",       label: "Group",   default: true,  always: false as const },
-  { key: "note",             label: "Note",    default: false, always: false as const },
+  { key: "one_week_change",  label: "1W",         default: false, always: false as const },
+  { key: "one_month_change", label: "1M",         default: false, always: false as const },
+  { key: "one_year_change",  label: "1Y",         default: true,  always: false as const },
+  { key: "pe_ratio",         label: "P/E",        default: false, always: false as const },
+  { key: "ps_ratio",         label: "P/S",        default: false, always: false as const },
+  { key: "revenue_growth",   label: "Rev Growth", default: false, always: false as const },
+  { key: "group_name",       label: "Group",      default: true,  always: false as const },
+  { key: "note",             label: "Note",       default: false, always: false as const },
 ] as const;
 
 type ColKey = typeof ALL_COLUMNS[number]["key"];
@@ -315,6 +318,9 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
               {col("one_week_change")  && <Th label="1W" k="one_week_change" />}
               {col("one_month_change") && <Th label="1M" k="one_month_change" />}
               {col("one_year_change")  && <Th label="1Y" k="one_year_change" />}
+              {col("pe_ratio")       && <Th label="P/E" k="pe_ratio" />}
+              {col("ps_ratio")       && <Th label="P/S" k="ps_ratio" />}
+              {col("revenue_growth") && <Th label="Rev Growth" k="revenue_growth" />}
               {col("group_name") && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Group</th>}
               {col("note")       && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 min-w-[140px]">Note</th>}
             </tr>
@@ -358,6 +364,9 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
                 {col("one_week_change")  && <td className="px-3 py-2"><ChgCell value={pos.one_week_change} /></td>}
                 {col("one_month_change") && <td className="px-3 py-2"><ChgCell value={pos.one_month_change} /></td>}
                 {col("one_year_change")  && <td className="px-3 py-2"><ChgCell value={pos.one_year_change} /></td>}
+                {col("pe_ratio")       && <td className="px-3 py-2 tabular-nums text-gray-300">{pos.pe_ratio != null ? pos.pe_ratio.toFixed(1) : "—"}</td>}
+                {col("ps_ratio")       && <td className="px-3 py-2 tabular-nums text-gray-300">{pos.ps_ratio != null ? pos.ps_ratio.toFixed(2) : "—"}</td>}
+                {col("revenue_growth") && <td className="px-3 py-2"><ChgCell value={pos.revenue_growth} /></td>}
                 {col("group_name") && (
                   <td className="px-3 py-2 min-w-[110px]">
                     {groups.length > 0

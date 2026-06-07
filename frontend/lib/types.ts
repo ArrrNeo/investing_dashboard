@@ -29,6 +29,7 @@ export interface Position {
   // Phase 2 enrichment
   pe_ratio: number | null;
   ps_ratio: number | null;
+  revenue_growth: number | null;  // YoY %, e.g. 6.4 = +6.4%
   week_52_high: number | null;
   week_52_low: number | null;
   rsi: number | null;

@@ -1,17 +1,18 @@
 """
-Enrichment service — merges SnapTrade positions with Polygon.io market data.
+Enrichment service — merges SnapTrade positions with Polygon.io + FMP data.
 
 Pattern: cache-first + background fill.
   1. Return enriched positions immediately using whatever is already cached.
   2. Tickers with no cached data are queued for background fetching.
-  3. On the next portfolio refresh (5 min during market hours) those tickers
-     will be cached and appear enriched.
+  3. On the next portfolio refresh those tickers will be cached and enriched.
 """
 
 from fastapi import BackgroundTasks
 
 from models.schemas import Position
 from services.polygon_service import polygon
+from services.fmp_service import fmp
+from config import settings
 
 ENRICHABLE = {"stock", "etf", "adr"}
 
@@ -24,29 +25,40 @@ def enrich_positions(
     if not enrichable_idx:
         return positions
 
-    # Map ticker → current price (use SnapTrade price — real-time from broker)
     ticker_price: dict[str, float] = {p.ticker: p.price for _, p in enrichable_idx}
     unique_tickers = list(ticker_price.keys())
 
-    # Split into cache-ready vs needs-fetch
-    ready, missing = [], []
+    # Polygon: split into cached vs missing
+    poly_ready, poly_missing = [], []
     for t in unique_tickers:
-        (ready if polygon.is_cached(t) else missing).append(t)
+        (poly_ready if polygon.is_cached(t) else poly_missing).append(t)
 
-    # Schedule background fetch for missing tickers
+    # FMP: only matters when FMP_API_KEY is configured
+    fmp_ready, fmp_missing = [], []
+    if settings.FMP_API_KEY:
+        for t in unique_tickers:
+            (fmp_ready if fmp.is_cached(t) else fmp_missing).append(t)
+
+    missing = list(set(poly_missing + fmp_missing))
     if missing:
         if background_tasks:
             background_tasks.add_task(_fill_cache, missing, ticker_price)
         else:
-            _fill_cache(missing, ticker_price)  # blocking (e.g. force=True)
+            _fill_cache(missing, ticker_price)
 
-    # Derive enrichment from cache (instant — no API calls)
+    # Derive enrichment from cache (no API calls)
     enrichment: dict[str, dict] = {}
-    for t in ready:
-        aggs    = polygon.get_aggs(t)      # from cache
-        details = polygon.get_details(t)   # from cache
+    for t in poly_ready:
+        aggs    = polygon.get_aggs(t)
+        details = polygon.get_details(t)
         if aggs or details:
             enrichment[t] = polygon.derive_enrichment(t, ticker_price[t], aggs or [], details or {})
+
+    if settings.FMP_API_KEY:
+        for t in fmp_ready:
+            fundamentals = fmp.get_fundamentals(t)
+            if fundamentals:
+                enrichment.setdefault(t, {}).update(fundamentals)
 
     # Apply to positions
     result = list(positions)
@@ -58,13 +70,20 @@ def enrich_positions(
 
 
 def _fill_cache(tickers: list[str], ticker_price: dict[str, float]) -> None:
-    """Fetch aggs + details for each ticker sequentially (rate-limited inside polygon service)."""
+    """Fetch Polygon aggs/details + FMP fundamentals for uncached tickers."""
     for ticker in tickers:
-        try:
-            polygon.get_aggs(ticker)
-        except Exception as e:
-            print(f"[enrich] aggs failed {ticker}: {e}")
-        try:
-            polygon.get_details(ticker)
-        except Exception as e:
-            print(f"[enrich] details failed {ticker}: {e}")
+        if not polygon.is_cached(ticker):
+            try:
+                polygon.get_aggs(ticker)
+            except Exception as e:
+                print(f"[enrich] polygon aggs failed {ticker}: {e}")
+            try:
+                polygon.get_details(ticker)
+            except Exception as e:
+                print(f"[enrich] polygon details failed {ticker}: {e}")
+
+        if settings.FMP_API_KEY and not fmp.is_cached(ticker):
+            try:
+                fmp.get_fundamentals(ticker)
+            except Exception as e:
+                print(f"[enrich] fmp fundamentals failed {ticker}: {e}")

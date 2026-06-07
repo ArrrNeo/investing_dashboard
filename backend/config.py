@@ -40,6 +40,9 @@ class Settings(BaseSettings):
 
     # Polygon.io
     POLYGON_API_KEY: str
+
+    # Financial Modeling Prep (fundamentals: P/E, P/S, revenue growth)
+    FMP_API_KEY: Optional[str] = None
     POLYGON_FLAT_FILES_S3_NAME: Optional[str] = None
     POLYGON_FLAT_FILES_S3_Access_Key_ID: Optional[str] = None
     POLYGON_FLAT_FILES_S3_Secret_Access_Key: Optional[str] = None

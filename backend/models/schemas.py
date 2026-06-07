@@ -73,9 +73,10 @@ class Position(BaseModel):
     expiry_date: Optional[str] = None
     days_to_expiry: Optional[int] = None
 
-    # Phase 2: Polygon.io enrichment (null until Phase 2)
+    # Phase 2: Polygon.io + FMP enrichment
     pe_ratio: Optional[float] = None
     ps_ratio: Optional[float] = None
+    revenue_growth: Optional[float] = None  # YoY %, e.g. 6.4 means +6.4%
     week_52_high: Optional[float] = None
     week_52_low: Optional[float] = None
     rsi: Optional[float] = None
