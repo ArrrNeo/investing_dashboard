@@ -141,10 +141,36 @@ function NoteCell({ pos, onSaved }: { pos: Position; onSaved: () => void }) {
 // ── Group assignment cell ────────────────────────────────────────────────────
 
 function GroupCell({ pos, groups, onChanged }: { pos: Position; groups: Group[]; onChanged: () => void }) {
+  const qc = useQueryClient();
+
   const assign = useMutation({
     mutationFn: (groupId: string | null) =>
       api.groups.assign({ ticker: pos.ticker, account_id: pos.account_id, group_id: groupId }),
-    onSuccess: onChanged,
+
+    // Optimistically update the cached portfolio before the request completes
+    onMutate: async (groupId) => {
+      const group = groups.find(g => g.id === groupId) ?? null;
+      // Patch every matching portfolio query entry
+      qc.setQueriesData<import("@/lib/types").PortfolioResponse>(
+        { queryKey: ["portfolio"], exact: false },
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            positions: old.positions.map(p =>
+              p.ticker === pos.ticker && p.account_id === pos.account_id
+                ? { ...p, group_id: groupId, group_name: group?.name ?? null, group_color: group?.color ?? null }
+                : p
+            ),
+          };
+        }
+      );
+    },
+
+    // On error revert by invalidating so the server state is fetched fresh
+    onError: () => {
+      qc.invalidateQueries({ queryKey: ["portfolio"] });
+    },
   });
 
   const accountGroups = groups.filter(g => g.account_id === pos.account_id);
