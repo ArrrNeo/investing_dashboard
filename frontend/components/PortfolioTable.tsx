@@ -639,9 +639,9 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
       </div>
 
       {/* Table */}
-      <div className="overflow-x-auto rounded-lg border border-gray-800">
+      <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-180px)] rounded-lg border border-gray-800">
         <table className="w-full text-sm">
-          <thead className="border-b border-gray-800 bg-gray-900">
+          <thead className="sticky top-0 z-10 border-b border-gray-800 bg-gray-900">
             <tr>
               <Th label="Ticker" k="ticker" />
               {col("asset_type")   && <Th label="Type" k="asset_type" />}
