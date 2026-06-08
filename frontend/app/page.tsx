@@ -22,7 +22,9 @@ const CLOSED_INTERVAL = 60 * 60 * 1000;
 
 export default function DashboardPage() {
   const router = useRouter();
-  const [selectedId, setSelectedId]   = useState<string>("ALL");
+  const [selectedId, setSelectedId]   = useState<string>(
+    () => (typeof window !== "undefined" && localStorage.getItem("selected_account")) || "ALL"
+  );
   const [marketOpen, setMarketOpen]   = useState(isMarketOpen);
 
   useEffect(() => {
@@ -77,7 +79,10 @@ export default function DashboardPage() {
         {accountsLoading ? (
           <div className="text-sm text-gray-400">Loading accounts…</div>
         ) : (
-          <AccountSelector accounts={accounts} selectedId={selectedId} onChange={setSelectedId} />
+          <AccountSelector accounts={accounts} selectedId={selectedId} onChange={id => {
+            localStorage.setItem("selected_account", id);
+            setSelectedId(id);
+          }} />
         )}
 
         {isLoading ? (

@@ -201,9 +201,13 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
   const [sortDir, setSortDir]   = useState<"asc" | "desc">("desc");
   const [filter, setFilter]     = useState("");
   const [showColPicker, setShowColPicker] = useState(false);
-  const [visibleCols, setVisibleCols]     = useState<Set<ColKey>>(
-    () => new Set(ALL_COLUMNS.filter(c => c.default).map(c => c.key))
-  );
+  const [visibleCols, setVisibleCols]     = useState<Set<ColKey>>(() => {
+    try {
+      const saved = localStorage.getItem("portfolio_cols");
+      if (saved) return new Set(JSON.parse(saved) as ColKey[]);
+    } catch {}
+    return new Set(ALL_COLUMNS.filter(c => c.default).map(c => c.key));
+  });
 
   // Force-show account column when showAccount=true
   const effectiveCols = showAccount
@@ -214,6 +218,7 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
     setVisibleCols(prev => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key); else next.add(key);
+      try { localStorage.setItem("portfolio_cols", JSON.stringify([...next])); } catch {}
       return next;
     });
   }
