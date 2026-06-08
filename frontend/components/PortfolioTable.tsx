@@ -191,6 +191,283 @@ const ALL_COLUMNS = [
 
 type ColKey = typeof ALL_COLUMNS[number]["key"];
 
+// ── Position row (shared by flat and grouped views) ──────────────────────────
+
+function PositionRow({
+  pos, col, groups, invalidate, indent,
+}: {
+  pos: Position;
+  col: (k: ColKey) => boolean;
+  groups: Group[];
+  invalidate: () => void;
+  indent: boolean;
+}) {
+  return (
+    <tr className="hover:bg-gray-900/50 transition-colors">
+      <td className={`px-3 py-2 ${indent ? "pl-8" : ""}`}>
+        {pos.asset_type !== "option" ? (
+          <Link href={`/charts/${pos.ticker}`} className="font-medium hover:text-indigo-400 transition-colors">
+            {pos.ticker}
+          </Link>
+        ) : (
+          <div className="font-medium">{pos.ticker}</div>
+        )}
+        <div className="max-w-[160px] truncate text-xs text-gray-400">
+          {pos.asset_type === "option"
+            ? `${pos.option_type} $${pos.strike_price} ${pos.expiry_date?.slice(0, 10)} (${pos.days_to_expiry}d)`
+            : pos.description}
+        </div>
+      </td>
+      {col("asset_type")   && <td className="px-3 py-2"><TypeBadge type={pos.asset_type} /></td>}
+      {col("account_name") && <td className="px-3 py-2 text-xs text-gray-400">{pos.account_name}</td>}
+      {col("units")        && <td className="px-3 py-2 tabular-nums">{units(pos.units)}</td>}
+      {col("price")        && <td className="px-3 py-2 tabular-nums">{usd(pos.price)}</td>}
+      {col("day_change_pct") && <td className="px-3 py-2"><ChgCell value={pos.day_change_pct} /></td>}
+      {col("average_purchase_price") && (
+        <td className="px-3 py-2 tabular-nums">{pos.average_purchase_price ? usd(pos.average_purchase_price) : "—"}</td>
+      )}
+      {col("market_value") && <td className="px-3 py-2 tabular-nums font-medium">{usd(pos.market_value)}</td>}
+      {col("unrealized_pnl") && (
+        <td className="px-3 py-2">
+          {pos.average_purchase_price
+            ? <PnlCell value={pos.unrealized_pnl} p={pos.unrealized_pnl_pct} />
+            : <span className="text-gray-500">—</span>}
+        </td>
+      )}
+      {col("rsi")     && <td className="px-3 py-2"><RsiCell value={pos.rsi} /></td>}
+      {col("week_52") && <td className="px-3 py-2"><WeekRange lo={pos.week_52_low} hi={pos.week_52_high} current={pos.price} /></td>}
+      {col("sector")  && <td className="px-3 py-2 text-xs text-gray-400">{pos.sector ?? "—"}</td>}
+      {col("one_week_change")  && <td className="px-3 py-2"><ChgCell value={pos.one_week_change} /></td>}
+      {col("one_month_change") && <td className="px-3 py-2"><ChgCell value={pos.one_month_change} /></td>}
+      {col("one_year_change")  && <td className="px-3 py-2"><ChgCell value={pos.one_year_change} /></td>}
+      {col("pe_ratio")       && <td className="px-3 py-2 tabular-nums text-gray-300">{pos.pe_ratio != null ? pos.pe_ratio.toFixed(1) : "—"}</td>}
+      {col("ps_ratio")       && <td className="px-3 py-2 tabular-nums text-gray-300">{pos.ps_ratio != null ? pos.ps_ratio.toFixed(2) : "—"}</td>}
+      {col("revenue_growth") && <td className="px-3 py-2"><ChgCell value={pos.revenue_growth} /></td>}
+      {col("group_name") && (
+        <td className="px-3 py-2 min-w-[110px]">
+          {groups.length > 0
+            ? <GroupCell pos={pos} groups={groups} onChanged={invalidate} />
+            : pos.group_name
+              ? <span className="rounded-full px-2 py-0.5 text-xs font-medium" style={{ backgroundColor: pos.group_color + "33", color: pos.group_color ?? undefined }}>{pos.group_name}</span>
+              : <span className="text-xs text-gray-600">—</span>}
+        </td>
+      )}
+      {col("note") && (
+        <td className="px-3 py-2 min-w-[140px]">
+          <NoteCell pos={pos} onSaved={invalidate} />
+        </td>
+      )}
+    </tr>
+  );
+}
+
+// ── Grouped rows renderer ─────────────────────────────────────────────────────
+
+function GroupedRows({
+  sorted, groups, totalValue, collapsed, onToggle, col, invalidate,
+}: {
+  sorted: Position[];
+  groups: Group[];
+  totalValue: number;
+  collapsed: Set<string>;
+  onToggle: (id: string) => void;
+  col: (k: ColKey) => boolean;
+  invalidate: () => void;
+}) {
+  // Build map: group_id → positions (preserves sorted order)
+  const buckets = new Map<string, Position[]>();
+  const ungrouped: Position[] = [];
+
+  for (const pos of sorted) {
+    if (pos.group_id) {
+      if (!buckets.has(pos.group_id)) buckets.set(pos.group_id, []);
+      buckets.get(pos.group_id)!.push(pos);
+    } else {
+      ungrouped.push(pos);
+    }
+  }
+
+  // Column span count (for empty cells in group header)
+  const colCount = 1
+    + (col("asset_type") ? 1 : 0)
+    + (col("account_name") ? 1 : 0)
+    + (col("units") ? 1 : 0)
+    + (col("price") ? 1 : 0)
+    + (col("day_change_pct") ? 1 : 0)
+    + (col("average_purchase_price") ? 1 : 0)
+    + (col("market_value") ? 1 : 0)
+    + (col("unrealized_pnl") ? 1 : 0)
+    + (col("rsi") ? 1 : 0)
+    + (col("week_52") ? 1 : 0)
+    + (col("sector") ? 1 : 0)
+    + (col("one_week_change") ? 1 : 0)
+    + (col("one_month_change") ? 1 : 0)
+    + (col("one_year_change") ? 1 : 0)
+    + (col("pe_ratio") ? 1 : 0)
+    + (col("ps_ratio") ? 1 : 0)
+    + (col("revenue_growth") ? 1 : 0)
+    + (col("group_name") ? 1 : 0)
+    + (col("note") ? 1 : 0);
+
+  const rows: React.ReactNode[] = [];
+
+  // Render each group
+  for (const [groupId, groupPositions] of buckets.entries()) {
+    const group = groups.find(g => g.id === groupId);
+    const name  = group?.name ?? "Unknown Group";
+    const color = group?.color ?? "#6366f1";
+    const isCollapsed = collapsed.has(groupId);
+
+    const grpValue = groupPositions.reduce((s, p) => s + p.market_value, 0);
+    const grpPnl   = groupPositions.reduce((s, p) => s + p.unrealized_pnl, 0);
+    const grpCost  = grpValue - grpPnl;
+    const retPct   = grpCost !== 0 ? grpPnl / grpCost * 100 : 0;
+    const portPct  = totalValue > 0 ? grpValue / totalValue * 100 : 0;
+
+    rows.push(
+      <tr
+        key={`grp-${groupId}`}
+        className="cursor-pointer select-none border-t-2 border-gray-700 bg-gray-800/70 hover:bg-gray-800"
+        onClick={() => onToggle(groupId)}
+      >
+        {/* Name + chevron */}
+        <td className="px-3 py-2.5" colSpan={
+          1
+          + (col("asset_type") ? 1 : 0)
+          + (col("account_name") ? 1 : 0)
+          + (col("units") ? 1 : 0)
+          + (col("price") ? 1 : 0)
+          + (col("day_change_pct") ? 1 : 0)
+          + (col("average_purchase_price") ? 1 : 0)
+        }>
+          <div className="flex items-center gap-2">
+            <span className="text-gray-400">{isCollapsed ? "▶" : "▼"}</span>
+            <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} />
+            <span className="font-semibold text-white">{name}</span>
+            <span className="text-xs text-gray-400">({groupPositions.length})</span>
+          </div>
+        </td>
+        {/* Value */}
+        {col("market_value") && (
+          <td className="px-3 py-2.5 tabular-nums font-semibold text-white">{usd(grpValue, 0)}</td>
+        )}
+        {/* P&L */}
+        {col("unrealized_pnl") && (
+          <td className="px-3 py-2.5">
+            <div className={grpPnl >= 0 ? "text-emerald-400" : "text-red-400"}>
+              <div className="tabular-nums font-semibold">{usd(grpPnl, 0)}</div>
+              <div className="text-xs opacity-70">{retPct >= 0 ? "+" : ""}{retPct.toFixed(2)}%</div>
+            </div>
+          </td>
+        )}
+        {/* Remaining columns — show portfolio % in the last slot, rest empty */}
+        <td
+          className="px-3 py-2.5 text-xs text-gray-400 tabular-nums"
+          colSpan={colCount - 1
+            - (col("market_value") ? 1 : 0)
+            - (col("unrealized_pnl") ? 1 : 0)
+            - (col("asset_type") ? 1 : 0)
+            - (col("account_name") ? 1 : 0)
+            - (col("units") ? 1 : 0)
+            - (col("price") ? 1 : 0)
+            - (col("day_change_pct") ? 1 : 0)
+            - (col("average_purchase_price") ? 1 : 0)
+          }
+        >
+          {portPct.toFixed(1)}% of portfolio
+        </td>
+      </tr>
+    );
+
+    if (!isCollapsed) {
+      groupPositions.forEach((pos, i) => {
+        rows.push(
+          <PositionRow
+            key={`${groupId}-${pos.ticker}-${pos.account_id}-${i}`}
+            pos={pos} col={col} groups={groups} invalidate={invalidate} indent
+          />
+        );
+      });
+    }
+  }
+
+  // Ungrouped section
+  if (ungrouped.length > 0) {
+    const ugId = "__ungrouped__";
+    const isCollapsed = collapsed.has(ugId);
+    const ugValue = ungrouped.reduce((s, p) => s + p.market_value, 0);
+    const ugPnl   = ungrouped.reduce((s, p) => s + p.unrealized_pnl, 0);
+    const ugCost  = ugValue - ugPnl;
+    const retPct  = ugCost !== 0 ? ugPnl / ugCost * 100 : 0;
+    const portPct = totalValue > 0 ? ugValue / totalValue * 100 : 0;
+
+    rows.push(
+      <tr
+        key="grp-ungrouped"
+        className="cursor-pointer select-none border-t-2 border-gray-700 bg-gray-800/40 hover:bg-gray-800"
+        onClick={() => onToggle(ugId)}
+      >
+        <td className="px-3 py-2.5" colSpan={
+          1
+          + (col("asset_type") ? 1 : 0)
+          + (col("account_name") ? 1 : 0)
+          + (col("units") ? 1 : 0)
+          + (col("price") ? 1 : 0)
+          + (col("day_change_pct") ? 1 : 0)
+          + (col("average_purchase_price") ? 1 : 0)
+        }>
+          <div className="flex items-center gap-2">
+            <span className="text-gray-400">{isCollapsed ? "▶" : "▼"}</span>
+            <span className="font-semibold text-gray-300">Ungrouped</span>
+            <span className="text-xs text-gray-500">({ungrouped.length})</span>
+          </div>
+        </td>
+        {col("market_value") && <td className="px-3 py-2.5 tabular-nums font-semibold text-white">{usd(ugValue, 0)}</td>}
+        {col("unrealized_pnl") && (
+          <td className="px-3 py-2.5">
+            <div className={ugPnl >= 0 ? "text-emerald-400" : "text-red-400"}>
+              <div className="tabular-nums font-semibold">{usd(ugPnl, 0)}</div>
+              <div className="text-xs opacity-70">{retPct >= 0 ? "+" : ""}{retPct.toFixed(2)}%</div>
+            </div>
+          </td>
+        )}
+        <td
+          className="px-3 py-2.5 text-xs text-gray-400 tabular-nums"
+          colSpan={colCount - 1
+            - (col("market_value") ? 1 : 0)
+            - (col("unrealized_pnl") ? 1 : 0)
+            - (col("asset_type") ? 1 : 0)
+            - (col("account_name") ? 1 : 0)
+            - (col("units") ? 1 : 0)
+            - (col("price") ? 1 : 0)
+            - (col("day_change_pct") ? 1 : 0)
+            - (col("average_purchase_price") ? 1 : 0)
+          }
+        >
+          {portPct.toFixed(1)}% of portfolio
+        </td>
+      </tr>
+    );
+
+    if (!isCollapsed) {
+      ungrouped.forEach((pos, i) => {
+        rows.push(
+          <PositionRow
+            key={`ungrouped-${pos.ticker}-${pos.account_id}-${i}`}
+            pos={pos} col={col} groups={groups} invalidate={invalidate} indent
+          />
+        );
+      });
+    }
+  }
+
+  if (rows.length === 0) {
+    return <tr><td colSpan={20} className="px-3 py-10 text-center text-gray-500">No positions found</td></tr>;
+  }
+
+  return <>{rows}</>;
+}
+
 // ── Main component ───────────────────────────────────────────────────────────
 
 export function PortfolioTable({ positions, showAccount = false, groups = [] }: Props) {
@@ -201,6 +478,12 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
   const [sortDir, setSortDir]   = useState<"asc" | "desc">("desc");
   const [filter, setFilter]     = useState("");
   const [showColPicker, setShowColPicker] = useState(false);
+  const [groupedView, setGroupedView] = useState<boolean>(() => {
+    try { return localStorage.getItem("portfolio_grouped") === "1"; } catch { return false; }
+  });
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem("portfolio_collapsed") || "[]")); } catch { return new Set(); }
+  });
   const [visibleCols, setVisibleCols]     = useState<Set<ColKey>>(() => {
     try {
       const saved = localStorage.getItem("portfolio_cols");
@@ -219,6 +502,22 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
       const next = new Set(prev);
       if (next.has(key)) next.delete(key); else next.add(key);
       try { localStorage.setItem("portfolio_cols", JSON.stringify([...next])); } catch {}
+      return next;
+    });
+  }
+
+  function toggleGroupedView() {
+    setGroupedView(v => {
+      try { localStorage.setItem("portfolio_grouped", v ? "0" : "1"); } catch {}
+      return !v;
+    });
+  }
+
+  function toggleCollapse(groupId: string) {
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId); else next.add(groupId);
+      try { localStorage.setItem("portfolio_collapsed", JSON.stringify([...next])); } catch {}
       return next;
     });
   }
@@ -300,6 +599,16 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
             </div>
           )}
         </div>
+        <button
+          onClick={toggleGroupedView}
+          className={`rounded-lg border px-3 py-1.5 text-sm transition-colors ${
+            groupedView
+              ? "border-indigo-600 bg-indigo-600/20 text-indigo-300"
+              : "border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700"
+          }`}
+        >
+          Group view
+        </button>
         <span className="text-xs text-gray-500">{sorted.length} of {positions.length} shown</span>
       </div>
 
@@ -331,66 +640,25 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-800">
-            {sorted.map((pos, i) => (
-              <tr key={`${pos.ticker}-${pos.account_id}-${i}`} className="hover:bg-gray-900/50 transition-colors">
-                <td className="px-3 py-2">
-                  {pos.asset_type !== "option" ? (
-                    <Link href={`/charts/${pos.ticker}`} className="font-medium hover:text-indigo-400 transition-colors">
-                      {pos.ticker}
-                    </Link>
-                  ) : (
-                    <div className="font-medium">{pos.ticker}</div>
+            {groupedView
+              ? <GroupedRows
+                  sorted={sorted}
+                  groups={groups}
+                  totalValue={totalValue}
+                  collapsed={collapsed}
+                  onToggle={toggleCollapse}
+                  col={col}
+                  invalidate={invalidate}
+                />
+              : <>
+                  {sorted.map((pos, i) => (
+                    <PositionRow key={`${pos.ticker}-${pos.account_id}-${i}`} pos={pos} col={col} groups={groups} invalidate={invalidate} indent={false} />
+                  ))}
+                  {sorted.length === 0 && (
+                    <tr><td colSpan={20} className="px-3 py-10 text-center text-gray-500">No positions found</td></tr>
                   )}
-                  <div className="max-w-[160px] truncate text-xs text-gray-400">
-                    {pos.asset_type === "option"
-                      ? `${pos.option_type} $${pos.strike_price} ${pos.expiry_date?.slice(0, 10)} (${pos.days_to_expiry}d)`
-                      : pos.description}
-                  </div>
-                </td>
-                {col("asset_type")   && <td className="px-3 py-2"><TypeBadge type={pos.asset_type} /></td>}
-                {col("account_name") && <td className="px-3 py-2 text-xs text-gray-400">{pos.account_name}</td>}
-                {col("units")        && <td className="px-3 py-2 tabular-nums">{units(pos.units)}</td>}
-                {col("price")        && <td className="px-3 py-2 tabular-nums">{usd(pos.price)}</td>}
-                {col("day_change_pct") && <td className="px-3 py-2"><ChgCell value={pos.day_change_pct} /></td>}
-                {col("average_purchase_price") && (
-                  <td className="px-3 py-2 tabular-nums">{pos.average_purchase_price ? usd(pos.average_purchase_price) : "—"}</td>
-                )}
-                {col("market_value") && <td className="px-3 py-2 tabular-nums font-medium">{usd(pos.market_value)}</td>}
-                {col("unrealized_pnl") && (
-                  <td className="px-3 py-2">
-                    {pos.average_purchase_price
-                      ? <PnlCell value={pos.unrealized_pnl} p={pos.unrealized_pnl_pct} />
-                      : <span className="text-gray-500">—</span>}
-                  </td>
-                )}
-                {col("rsi")     && <td className="px-3 py-2"><RsiCell value={pos.rsi} /></td>}
-                {col("week_52") && <td className="px-3 py-2"><WeekRange lo={pos.week_52_low} hi={pos.week_52_high} current={pos.price} /></td>}
-                {col("sector")  && <td className="px-3 py-2 text-xs text-gray-400">{pos.sector ?? "—"}</td>}
-                {col("one_week_change")  && <td className="px-3 py-2"><ChgCell value={pos.one_week_change} /></td>}
-                {col("one_month_change") && <td className="px-3 py-2"><ChgCell value={pos.one_month_change} /></td>}
-                {col("one_year_change")  && <td className="px-3 py-2"><ChgCell value={pos.one_year_change} /></td>}
-                {col("pe_ratio")       && <td className="px-3 py-2 tabular-nums text-gray-300">{pos.pe_ratio != null ? pos.pe_ratio.toFixed(1) : "—"}</td>}
-                {col("ps_ratio")       && <td className="px-3 py-2 tabular-nums text-gray-300">{pos.ps_ratio != null ? pos.ps_ratio.toFixed(2) : "—"}</td>}
-                {col("revenue_growth") && <td className="px-3 py-2"><ChgCell value={pos.revenue_growth} /></td>}
-                {col("group_name") && (
-                  <td className="px-3 py-2 min-w-[110px]">
-                    {groups.length > 0
-                      ? <GroupCell pos={pos} groups={groups} onChanged={invalidate} />
-                      : pos.group_name
-                        ? <span className="rounded-full px-2 py-0.5 text-xs font-medium" style={{ backgroundColor: pos.group_color + "33", color: pos.group_color ?? undefined }}>{pos.group_name}</span>
-                        : <span className="text-xs text-gray-600">—</span>}
-                  </td>
-                )}
-                {col("note") && (
-                  <td className="px-3 py-2 min-w-[140px]">
-                    <NoteCell pos={pos} onSaved={invalidate} />
-                  </td>
-                )}
-              </tr>
-            ))}
-            {sorted.length === 0 && (
-              <tr><td colSpan={20} className="px-3 py-10 text-center text-gray-500">No positions found</td></tr>
-            )}
+                </>
+            }
           </tbody>
         </table>
       </div>
