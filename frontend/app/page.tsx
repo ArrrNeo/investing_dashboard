@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
@@ -41,12 +41,24 @@ export default function DashboardPage() {
     refetchInterval,
   });
 
-  const { data: portfolio, isLoading: portfolioLoading, error, dataUpdatedAt } = useQuery({
+  const forceRef = useRef(false);
+
+  const { data: portfolio, isLoading: portfolioLoading, error, dataUpdatedAt, refetch } = useQuery({
     queryKey: ["portfolio", selectedId],
-    queryFn: () => selectedId === "ALL" ? api.portfolio.all() : api.portfolio.get(selectedId),
+    queryFn: () => {
+      const force = forceRef.current;
+      forceRef.current = false;
+      return selectedId === "ALL" ? api.portfolio.all(force) : api.portfolio.get(selectedId, force);
+    },
     enabled: accounts.length > 0,
     refetchInterval,
+    staleTime: 4 * 60 * 1000,
   });
+
+  function forceRefresh() {
+    forceRef.current = true;
+    refetch();
+  }
 
   // Fetch groups for the selected account (for inline assignment)
   const { data: groups = [] } = useQuery({
@@ -71,9 +83,18 @@ export default function DashboardPage() {
 
       <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-6">
         {updatedAt && (
-          <p className="text-xs text-gray-500">
-            Updated {updatedAt} · auto-refresh every {marketOpen ? "5m" : "60m"}
-          </p>
+          <div className="flex items-center gap-3">
+            <p className="text-xs text-gray-500">
+              Updated {updatedAt} · auto-refresh every {marketOpen ? "5m" : "60m"} · cached {marketOpen ? "5m" : "60m"}
+            </p>
+            <button
+              onClick={forceRefresh}
+              disabled={portfolioLoading}
+              className="rounded border border-gray-700 bg-gray-800 px-2 py-0.5 text-xs text-gray-400 hover:bg-gray-700 disabled:opacity-40"
+            >
+              ↺ Refresh now
+            </button>
+          </div>
         )}
 
         {accountsLoading ? (

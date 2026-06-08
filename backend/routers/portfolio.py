@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 from models.database import get_db
@@ -7,8 +8,14 @@ from models.schemas import Position, PortfolioResponse
 from services.auth_service import get_current_user, decrypt_secret
 from services.snaptrade_service import snaptrade
 from services.enrichment_service import enrich_positions
+from cache.cache_manager import CacheManager, market_aware_ttl
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
+
+_pos_cache = CacheManager(Path(__file__).parent.parent / "cache" / "positions")
+
+def _positions_ttl() -> int:
+    return market_aware_ttl(5 * 60, 60 * 60)  # 5 min open, 60 min closed
 
 
 def _parse_position(raw: dict, account_id: str, account_name: str) -> Position | None:
@@ -130,31 +137,34 @@ def get_portfolio(
     background_tasks: BackgroundTasks,
     current_user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
+    force: bool = False,
 ):
     user_secret = decrypt_secret(current_user.snaptrade_user_secret)
+    cache_key   = f"positions_{current_user.id}_{account_id}"
+    ttl         = _positions_ttl()
 
-    try:
-        accounts = snaptrade.get_accounts(
-            user_id=current_user.snaptrade_user_id, user_secret=user_secret
+    cached = None if force else _pos_cache.get(cache_key, ttl)
+    if cached:
+        positions    = [Position(**p) for p in cached["positions"]]
+        account_name = cached["account_name"]
+    else:
+        try:
+            accounts = snaptrade.get_accounts(current_user.snaptrade_user_id, user_secret)
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
+
+        account_name = next(
+            (a.get("name", account_id) for a in accounts if a["id"] == account_id),
+            account_id,
         )
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
+        try:
+            raw_positions = snaptrade.get_positions(current_user.snaptrade_user_id, user_secret, account_id)
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
 
-    account_name = next(
-        (a.get("name", account_id) for a in accounts if a["id"] == account_id),
-        account_id,
-    )
+        positions = [p for raw in raw_positions if (p := _parse_position(raw, account_id, account_name))]
+        _pos_cache.set(cache_key, {"account_name": account_name, "positions": [p.model_dump() for p in positions]})
 
-    try:
-        raw_positions = snaptrade.get_positions(
-            user_id=current_user.snaptrade_user_id,
-            user_secret=user_secret,
-            account_id=account_id,
-        )
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
-
-    positions = [p for raw in raw_positions if (p := _parse_position(raw, account_id, account_name))]
     return _build_response(account_id, account_name, positions, background_tasks, current_user.id, db)
 
 
@@ -163,29 +173,32 @@ def get_all_portfolios(
     background_tasks: BackgroundTasks,
     current_user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
+    force: bool = False,
 ):
     user_secret = decrypt_secret(current_user.snaptrade_user_secret)
+    cache_key   = f"positions_{current_user.id}_ALL"
+    ttl         = _positions_ttl()
 
-    try:
-        accounts = snaptrade.get_accounts(
-            user_id=current_user.snaptrade_user_id, user_secret=user_secret
-        )
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
-
-    all_positions: list[Position] = []
-    for acct in accounts:
+    cached = None if force else _pos_cache.get(cache_key, ttl)
+    if cached:
+        all_positions = [Position(**p) for p in cached["positions"]]
+    else:
         try:
-            raw = snaptrade.get_positions(
-                user_id=current_user.snaptrade_user_id,
-                user_secret=user_secret,
-                account_id=acct["id"],
-            )
-            for raw_pos in raw:
-                p = _parse_position(raw_pos, acct["id"], acct.get("name", acct["id"]))
-                if p:
-                    all_positions.append(p)
-        except Exception:
-            continue
+            accounts = snaptrade.get_accounts(current_user.snaptrade_user_id, user_secret)
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
+
+        all_positions = []
+        for acct in accounts:
+            try:
+                raw = snaptrade.get_positions(current_user.snaptrade_user_id, user_secret, acct["id"])
+                for raw_pos in raw:
+                    p = _parse_position(raw_pos, acct["id"], acct.get("name", acct["id"]))
+                    if p:
+                        all_positions.append(p)
+            except Exception:
+                continue
+
+        _pos_cache.set(cache_key, {"positions": [p.model_dump() for p in all_positions]})
 
     return _build_response("ALL", "All Accounts", all_positions, background_tasks, current_user.id, db)

@@ -66,9 +66,10 @@ export const api = {
     list: () => request<Account[]>("/api/accounts"),
   },
   portfolio: {
-    get: (accountId: string) =>
-      request<PortfolioResponse>(`/api/portfolio/${accountId}`),
-    all: () => request<PortfolioResponse>("/api/portfolio/ALL/accounts"),
+    get: (accountId: string, force = false) =>
+      request<PortfolioResponse>(`/api/portfolio/${accountId}${force ? "?force=true" : ""}`),
+    all: (force = false) =>
+      request<PortfolioResponse>(`/api/portfolio/ALL/accounts${force ? "?force=true" : ""}`),
   },
   brokers: {
     connections: () => request<BrokerConnection[]>("/api/brokers/connections"),
