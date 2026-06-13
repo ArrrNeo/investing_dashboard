@@ -69,7 +69,22 @@ export default function DashboardPage() {
 
   const isLoading  = accountsLoading || portfolioLoading;
   const updatedAt  = dataUpdatedAt ? new Date(dataUpdatedAt).toLocaleTimeString() : null;
-  const needsEnrich = portfolio?.positions.some(p => p.rsi == null && p.asset_type !== "option");
+  const needsEnrich = portfolio?.positions.some(p => p.rsi == null && p.asset_type !== "option" && p.asset_type !== "crypto");
+
+  // Animated dots for enrichment indicator
+  const [dots, setDots] = useState(".");
+  useEffect(() => {
+    if (!needsEnrich) return;
+    const id = setInterval(() => setDots(d => d.length >= 3 ? "." : d + "."), 500);
+    return () => clearInterval(id);
+  }, [needsEnrich]);
+
+  // Auto-refetch every 8s while enrichment is pending (positions cache hit = fast)
+  useEffect(() => {
+    if (!needsEnrich) return;
+    const id = setInterval(() => refetch(), 8_000);
+    return () => clearInterval(id);
+  }, [needsEnrich, refetch]);
 
   const navRight = (
     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${marketOpen ? "bg-emerald-900/60 text-emerald-300" : "bg-gray-800 text-gray-400"}`}>
@@ -119,8 +134,12 @@ export default function DashboardPage() {
         ) : portfolio ? (
           <>
             {needsEnrich && (
-              <div className="rounded-lg border border-indigo-900 bg-indigo-900/20 px-4 py-2 text-sm text-indigo-300">
-                Enrichment loading in background — RSI, 52-wk &amp; sector will appear on next refresh.
+              <div className="flex items-center gap-2 rounded-lg border border-indigo-900 bg-indigo-900/20 px-4 py-2 text-sm text-indigo-300">
+                <svg className="h-3.5 w-3.5 animate-spin shrink-0" viewBox="0 0 24 24" fill="none">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/>
+                </svg>
+                <span>Fetching market data in background{dots} RSI &amp; 52-wk will auto-update when ready.</span>
               </div>
             )}
             <PortfolioTable
