@@ -1,20 +1,31 @@
 """
-Enrichment service — merges SnapTrade positions with Polygon.io + FMP data.
+Enrichment service — merges SnapTrade positions with Polygon.io + fundamentals data.
 
 Pattern: cache-first + background fill.
   1. Return enriched positions immediately using whatever is already cached.
   2. Tickers with no cached data are queued for background fetching.
   3. On the next portfolio refresh those tickers will be cached and enriched.
+
+Fundamentals priority: SimFin (free, current) > FMP (paid) > none.
 """
 
 from fastapi import BackgroundTasks
 
 from models.schemas import Position
 from services.polygon_service import polygon
+from services.simfin_service import simfin
 from services.fmp_service import fmp
 from config import settings
 
 ENRICHABLE = {"stock", "etf", "adr"}
+
+# Which fundamentals provider is active
+def _fund_provider():
+    if settings.SIMFIN_API_KEY:
+        return simfin
+    if settings.FMP_API_KEY:
+        return fmp
+    return None
 
 
 def enrich_positions(
@@ -28,23 +39,25 @@ def enrich_positions(
     ticker_price: dict[str, float] = {p.ticker: p.price for _, p in enrichable_idx}
     unique_tickers = list(ticker_price.keys())
 
+    provider = _fund_provider()
+
     # Polygon: split into cached vs missing
     poly_ready, poly_missing = [], []
     for t in unique_tickers:
         (poly_ready if polygon.is_cached(t) else poly_missing).append(t)
 
-    # FMP: only matters when FMP_API_KEY is configured
-    fmp_ready, fmp_missing = [], []
-    if settings.FMP_API_KEY:
+    # Fundamentals: split into cached vs missing
+    fund_ready, fund_missing = [], []
+    if provider:
         for t in unique_tickers:
-            (fmp_ready if fmp.is_cached(t) else fmp_missing).append(t)
+            (fund_ready if provider.is_cached(t) else fund_missing).append(t)
 
-    missing = list(set(poly_missing + fmp_missing))
+    missing = list(set(poly_missing + fund_missing))
     if missing:
         if background_tasks:
-            background_tasks.add_task(_fill_cache, missing, ticker_price)
+            background_tasks.add_task(_fill_cache, missing, ticker_price, provider)
         else:
-            _fill_cache(missing, ticker_price)
+            _fill_cache(missing, ticker_price, provider)
 
     # Derive enrichment from cache (no API calls)
     enrichment: dict[str, dict] = {}
@@ -54,9 +67,9 @@ def enrich_positions(
         if aggs or details:
             enrichment[t] = polygon.derive_enrichment(t, ticker_price[t], aggs or [], details or {})
 
-    if settings.FMP_API_KEY:
-        for t in fmp_ready:
-            fundamentals = fmp.get_fundamentals(t)
+    if provider:
+        for t in fund_ready:
+            fundamentals = provider.get_fundamentals(t)
             if fundamentals:
                 enrichment.setdefault(t, {}).update(fundamentals)
 
@@ -69,8 +82,8 @@ def enrich_positions(
     return result
 
 
-def _fill_cache(tickers: list[str], ticker_price: dict[str, float]) -> None:
-    """Fetch Polygon aggs/details + FMP fundamentals for uncached tickers."""
+def _fill_cache(tickers: list[str], ticker_price: dict[str, float], provider) -> None:
+    """Fetch Polygon aggs/details + fundamentals for uncached tickers."""
     for ticker in tickers:
         if not polygon.is_cached(ticker):
             try:
@@ -82,8 +95,8 @@ def _fill_cache(tickers: list[str], ticker_price: dict[str, float]) -> None:
             except Exception as e:
                 print(f"[enrich] polygon details failed {ticker}: {e}")
 
-        if settings.FMP_API_KEY and not fmp.is_cached(ticker):
+        if provider and not provider.is_cached(ticker):
             try:
-                fmp.get_fundamentals(ticker)
+                provider.get_fundamentals(ticker)
             except Exception as e:
-                print(f"[enrich] fmp fundamentals failed {ticker}: {e}")
+                print(f"[enrich] fundamentals failed {ticker}: {e}")

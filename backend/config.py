@@ -41,8 +41,10 @@ class Settings(BaseSettings):
     # Polygon.io
     POLYGON_API_KEY: str
 
-    # Financial Modeling Prep (fundamentals: P/E, P/S, revenue growth)
+    # Financial Modeling Prep (fundamentals: P/E, P/S, revenue growth) — paywalled on free tier
     FMP_API_KEY: Optional[str] = None
+    # SimFin (fundamentals: P/E, P/S, revenue growth) — free tier works
+    SIMFIN_API_KEY: Optional[str] = None
     POLYGON_FLAT_FILES_S3_NAME: Optional[str] = None
     POLYGON_FLAT_FILES_S3_Access_Key_ID: Optional[str] = None
     POLYGON_FLAT_FILES_S3_Secret_Access_Key: Optional[str] = None
