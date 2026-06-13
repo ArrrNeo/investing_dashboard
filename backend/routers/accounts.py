@@ -1,10 +1,13 @@
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from models.orm_models import AppUser
 from models.schemas import AccountSummary
 from services.auth_service import get_current_user, decrypt_secret
 from services.snaptrade_service import snaptrade
+from cache.cache_manager import CacheManager, market_aware_ttl
 
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
+_acct_cache = CacheManager(Path(__file__).parent.parent / "cache" / "accounts")
 
 
 def _parse_amount(val) -> float:
@@ -17,6 +20,12 @@ def _parse_amount(val) -> float:
 
 @router.get("", response_model=list[AccountSummary])
 def get_accounts(current_user: AppUser = Depends(get_current_user)):
+    cache_key = f"accounts_{current_user.id}"
+    ttl = market_aware_ttl(5 * 60, 60 * 60)
+    cached = _acct_cache.get(cache_key, ttl)
+    if cached:
+        return [AccountSummary(**a) for a in cached]
+
     user_secret = decrypt_secret(current_user.snaptrade_user_secret)
     try:
         raw_accounts = snaptrade.get_accounts(
@@ -41,4 +50,6 @@ def get_accounts(current_user: AppUser = Depends(get_current_user)):
             cash_value=cash,
             authorization_id=acct.get("authorization_id", ""),
         ))
+
+    _acct_cache.set(cache_key, [a.model_dump() for a in result])
     return result

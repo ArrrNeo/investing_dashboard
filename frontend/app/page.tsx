@@ -50,7 +50,7 @@ export default function DashboardPage() {
       forceRef.current = false;
       return selectedId === "ALL" ? api.portfolio.all(force) : api.portfolio.get(selectedId, force);
     },
-    enabled: accounts.length > 0,
+    enabled: !!localStorage.getItem("token"),
     refetchInterval,
     staleTime: 4 * 60 * 1000,
   });
@@ -64,7 +64,8 @@ export default function DashboardPage() {
   const { data: groups = [] } = useQuery({
     queryKey: ["groups", selectedId === "ALL" ? undefined : selectedId],
     queryFn: () => api.groups.list(selectedId === "ALL" ? undefined : selectedId),
-    staleTime: 30_000,
+    staleTime: 5 * 60 * 1000,  // groups change rarely — cache 5 min
+    gcTime: 10 * 60 * 1000,
   });
 
   const isLoading  = accountsLoading || portfolioLoading;

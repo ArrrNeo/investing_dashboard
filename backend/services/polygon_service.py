@@ -32,6 +32,17 @@ class PolygonService:
         self._http = httpx.Client(timeout=20)
         self._last_call: float = 0.0
         self._lock = threading.Lock()
+        # In-memory hot cache: avoids disk I/O on repeated reads within TTL
+        self._mem: dict[str, tuple[float, object]] = {}  # key → (expires_at, data)
+
+    def _mem_get(self, key: str) -> object | None:
+        entry = self._mem.get(key)
+        if entry and time.monotonic() < entry[0]:
+            return entry[1]
+        return None
+
+    def _mem_set(self, key: str, data: object, ttl: int) -> None:
+        self._mem[key] = (time.monotonic() + ttl, data)
 
     # ------------------------------------------------------------------ #
     # Internal HTTP                                                        #
@@ -55,12 +66,14 @@ class PolygonService:
     # ------------------------------------------------------------------ #
 
     def get_aggs(self, ticker: str, days: int = 400) -> list[dict] | None:
-        """Fetch adjusted daily OHLCV bars for the past `days` calendar days.
-        Returns None if ticker not found or API error.
-        Cached for 4h."""
+        """Fetch adjusted daily OHLCV bars. Cached 4h on disk, ~4h in memory."""
         key = f"aggs_{ticker}"
+        hit = self._mem_get(key)
+        if hit is not None:
+            return hit
         cached = self._cache.get(key, _AGG_TTL)
         if cached is not None:
+            self._mem_set(key, cached, _AGG_TTL)
             return cached
 
         from_date = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
@@ -78,14 +91,18 @@ class PolygonService:
         if not bars:
             return None
         self._cache.set(key, bars)
+        self._mem_set(key, bars, _AGG_TTL)
         return bars
 
     def get_details(self, ticker: str) -> dict | None:
-        """Fetch company reference data (name, sic_description, market_cap).
-        Cached for 24h."""
+        """Fetch company reference data. Cached 24h on disk, ~24h in memory."""
         key = f"details_{ticker}"
+        hit = self._mem_get(key)
+        if hit is not None:
+            return hit
         cached = self._cache.get(key, _DETAIL_TTL)
         if cached is not None:
+            self._mem_set(key, cached, _DETAIL_TTL)
             return cached
 
         try:
@@ -98,13 +115,14 @@ class PolygonService:
         if not result:
             return None
         self._cache.set(key, result)
+        self._mem_set(key, result, _DETAIL_TTL)
         return result
 
     def is_cached(self, ticker: str) -> bool:
-        """True if both aggs and details are in cache (no API call needed)."""
+        """True if both aggs and details are cached (memory or disk)."""
         return (
-            self._cache.get(f"aggs_{ticker}", _AGG_TTL) is not None
-            and self._cache.get(f"details_{ticker}", _DETAIL_TTL) is not None
+            (self._mem_get(f"aggs_{ticker}") is not None or self._cache.get(f"aggs_{ticker}", _AGG_TTL) is not None)
+            and (self._mem_get(f"details_{ticker}") is not None or self._cache.get(f"details_{ticker}", _DETAIL_TTL) is not None)
         )
 
     # ------------------------------------------------------------------ #
