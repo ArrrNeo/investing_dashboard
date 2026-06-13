@@ -83,20 +83,39 @@ def enrich_positions(
 
 
 def _fill_cache(tickers: list[str], ticker_price: dict[str, float], provider) -> None:
-    """Fetch Polygon aggs/details + fundamentals for uncached tickers."""
-    for ticker in tickers:
-        if not polygon.is_cached(ticker):
-            try:
-                polygon.get_aggs(ticker)
-            except Exception as e:
-                print(f"[enrich] polygon aggs failed {ticker}: {e}")
-            try:
-                polygon.get_details(ticker)
-            except Exception as e:
-                print(f"[enrich] polygon details failed {ticker}: {e}")
+    """Fetch Polygon aggs/details + fundamentals for uncached tickers.
 
-        if provider and not provider.is_cached(ticker):
-            try:
-                provider.get_fundamentals(ticker)
-            except Exception as e:
-                print(f"[enrich] fundamentals failed {ticker}: {e}")
+    Polygon and fundamentals are fetched in separate threads so that
+    rate-limit sleeps in the fundamentals provider don't block the
+    Polygon fetches or the FastAPI sync thread pool.
+    """
+    import threading
+
+    def fetch_polygon():
+        for ticker in tickers:
+            if not polygon.is_cached(ticker):
+                try:
+                    polygon.get_aggs(ticker)
+                except Exception as e:
+                    print(f"[enrich] polygon aggs failed {ticker}: {e}")
+                try:
+                    polygon.get_details(ticker)
+                except Exception as e:
+                    print(f"[enrich] polygon details failed {ticker}: {e}")
+
+    def fetch_fundamentals():
+        if not provider:
+            return
+        for ticker in tickers:
+            if not provider.is_cached(ticker):
+                try:
+                    provider.get_fundamentals(ticker)
+                except Exception as e:
+                    print(f"[enrich] fundamentals failed {ticker}: {e}")
+
+    t1 = threading.Thread(target=fetch_polygon, daemon=True)
+    t2 = threading.Thread(target=fetch_fundamentals, daemon=True)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
