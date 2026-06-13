@@ -84,6 +84,19 @@ class SnapTradeService:
 
     # --- Orders ---
 
+    def get_cash_balance(self, user_id: str, user_secret: str, account_id: str) -> float:
+        """Return USD cash balance for an account. Returns 0.0 on error."""
+        try:
+            resp = self.client.account_information.get_user_account_balance(
+                user_id=user_id, user_secret=user_secret, account_id=account_id
+            )
+            for entry in (resp.body or []):
+                if entry.get("currency", {}).get("code") == "USD":
+                    return float(entry.get("cash") or 0.0)
+        except Exception:
+            pass
+        return 0.0
+
     def get_orders(self, user_id: str, user_secret: str, account_id: str, state: str = "all") -> list[dict]:
         resp = self.client.account_information.get_user_account_orders(
             user_id=user_id,

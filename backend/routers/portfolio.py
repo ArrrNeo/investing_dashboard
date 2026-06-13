@@ -79,6 +79,22 @@ def _parse_position(raw: dict, account_id: str, account_name: str) -> Position |
     )
 
 
+def _cash_position(account_id: str, account_name: str, cash: float) -> Position:
+    return Position(
+        ticker="CASH",
+        description="Cash & Cash Equivalents",
+        asset_type="cash",
+        units=1.0,
+        price=round(cash, 2),
+        market_value=round(cash, 2),
+        average_purchase_price=cash,
+        unrealized_pnl=0.0,
+        unrealized_pnl_pct=0.0,
+        account_id=account_id,
+        account_name=account_name,
+    )
+
+
 def _merge_user_data(positions: list[Position], user_id: str, db: Session) -> list[Position]:
     """Merge SQLite notes and group assignments into positions."""
     notes = {
@@ -164,6 +180,9 @@ def get_portfolio(
             raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
 
         positions = [p for raw in raw_positions if (p := _parse_position(raw, account_id, account_name))]
+        cash = snaptrade.get_cash_balance(current_user.snaptrade_user_id, user_secret, account_id)
+        if cash > 0:
+            positions = [_cash_position(account_id, account_name, cash)] + positions
         _pos_cache.set(cache_key, {"account_name": account_name, "positions": [p.model_dump() for p in positions]})
 
     return _build_response(account_id, account_name, positions, background_tasks, current_user.id, db)
@@ -191,12 +210,15 @@ def get_all_portfolios(
 
         all_positions = []
         for acct in accounts:
+            acct_id   = acct["id"]
+            acct_name = acct.get("name", acct_id)
             try:
-                raw = snaptrade.get_positions(current_user.snaptrade_user_id, user_secret, acct["id"])
-                for raw_pos in raw:
-                    p = _parse_position(raw_pos, acct["id"], acct.get("name", acct["id"]))
-                    if p:
-                        all_positions.append(p)
+                raw = snaptrade.get_positions(current_user.snaptrade_user_id, user_secret, acct_id)
+                acct_positions = [p for raw_pos in raw if (p := _parse_position(raw_pos, acct_id, acct_name))]
+                cash = snaptrade.get_cash_balance(current_user.snaptrade_user_id, user_secret, acct_id)
+                if cash > 0:
+                    acct_positions = [_cash_position(acct_id, acct_name, cash)] + acct_positions
+                all_positions.extend(acct_positions)
             except Exception:
                 continue
 

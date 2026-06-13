@@ -271,11 +271,13 @@ function PositionRow({
       {col("revenue_growth") && <td className="px-3 py-2"><ChgCell value={pos.revenue_growth} /></td>}
       {col("group_name") && (
         <td className="px-3 py-2 min-w-[110px]">
-          {groups.length > 0
-            ? <GroupCell pos={pos} groups={groups} onChanged={invalidate} />
-            : pos.group_name
-              ? <span className="rounded-full px-2 py-0.5 text-xs font-medium" style={{ backgroundColor: pos.group_color + "33", color: pos.group_color ?? undefined }}>{pos.group_name}</span>
-              : <span className="text-xs text-gray-600">—</span>}
+          {pos.asset_type === "cash"
+            ? <span className="text-xs text-gray-600">—</span>
+            : groups.length > 0
+              ? <GroupCell pos={pos} groups={groups} onChanged={invalidate} />
+              : pos.group_name
+                ? <span className="rounded-full px-2 py-0.5 text-xs font-medium" style={{ backgroundColor: pos.group_color + "33", color: pos.group_color ?? undefined }}>{pos.group_name}</span>
+                : <span className="text-xs text-gray-600">—</span>}
         </td>
       )}
       {col("note") && (

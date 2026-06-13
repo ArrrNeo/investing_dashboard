@@ -72,7 +72,7 @@ export default function DashboardPage() {
   const updatedAt  = dataUpdatedAt ? new Date(dataUpdatedAt).toLocaleTimeString() : null;
   const enrichPending = portfolio
     ? [...new Set(portfolio.positions
-        .filter(p => p.rsi == null && p.asset_type !== "option" && p.asset_type !== "crypto")
+        .filter(p => p.rsi == null && p.asset_type !== "option" && p.asset_type !== "crypto" && p.asset_type !== "cash")
         .map(p => p.ticker))]
     : [];
   const needsEnrich = enrichPending.length > 0;
