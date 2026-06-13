@@ -47,6 +47,8 @@ class FMPService:
 
         result: dict = {"pe_ratio": None, "ps_ratio": None, "revenue_growth": None}
 
+        any_success = False
+
         # ── P/E and P/S from ratios (TTM) ────────────────────────────────────
         try:
             data = self._get("/stable/ratios", {"symbol": ticker, "period": "ttm"})
@@ -56,6 +58,7 @@ class FMPService:
                 ps = row.get("priceToSalesRatio")
                 result["pe_ratio"] = round(float(pe), 2) if pe is not None else None
                 result["ps_ratio"] = round(float(ps), 2) if ps is not None else None
+            any_success = True
         except Exception as e:
             print(f"[fmp] ratios fetch failed {ticker}: {e}")
 
@@ -65,10 +68,13 @@ class FMPService:
             if isinstance(data, list) and data:
                 rg = data[0].get("revenueGrowth")
                 result["revenue_growth"] = round(float(rg) * 100, 2) if rg is not None else None
+            any_success = True
         except Exception as e:
             print(f"[fmp] financial-growth fetch failed {ticker}: {e}")
 
-        self._cache.set(key, result)
+        # Only cache if at least one call succeeded — don't persist 402/error nulls
+        if any_success:
+            self._cache.set(key, result)
         return result
 
     def is_cached(self, ticker: str) -> bool:
