@@ -69,7 +69,12 @@ export default function DashboardPage() {
 
   const isLoading  = accountsLoading || portfolioLoading;
   const updatedAt  = dataUpdatedAt ? new Date(dataUpdatedAt).toLocaleTimeString() : null;
-  const needsEnrich = portfolio?.positions.some(p => p.rsi == null && p.asset_type !== "option" && p.asset_type !== "crypto");
+  const enrichPending = portfolio
+    ? [...new Set(portfolio.positions
+        .filter(p => p.rsi == null && p.asset_type !== "option" && p.asset_type !== "crypto")
+        .map(p => p.ticker))]
+    : [];
+  const needsEnrich = enrichPending.length > 0;
 
   // Animated dots for enrichment indicator
   const [dots, setDots] = useState(".");
@@ -139,7 +144,7 @@ export default function DashboardPage() {
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/>
                 </svg>
-                <span>Fetching market data in background{dots} RSI &amp; 52-wk will auto-update when ready.</span>
+                <span>Fetching market data for {enrichPending.length} ticker{enrichPending.length !== 1 ? "s" : ""}{dots} RSI &amp; 52-wk will auto-update when ready.</span>
               </div>
             )}
             <PortfolioTable
