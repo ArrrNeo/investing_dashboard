@@ -50,7 +50,7 @@ export default function DashboardPage() {
       forceRef.current = false;
       return selectedId === "ALL" ? api.portfolio.all(force) : api.portfolio.get(selectedId, force);
     },
-    enabled: !!localStorage.getItem("token"),
+    enabled: typeof window !== "undefined" && !!localStorage.getItem("token"),
     refetchInterval,
     staleTime: 4 * 60 * 1000,
   });
