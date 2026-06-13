@@ -51,6 +51,17 @@ export default function SettingsPage() {
     queryFn: api.groups.list,
   });
 
+  const [tradeN, setTradeN] = useState<number>(() => {
+    if (typeof window === "undefined") return 5;
+    return parseInt(localStorage.getItem("trade_history_n") || "5", 10);
+  });
+
+  function saveTradeN(val: number) {
+    const clamped = Math.max(1, Math.min(50, val));
+    setTradeN(clamped);
+    localStorage.setItem("trade_history_n", String(clamped));
+  }
+
   const [newGroupName, setNewGroupName] = useState("");
   const [newGroupColor, setNewGroupColor] = useState(COLORS[0]);
   const [editingGroup, setEditingGroup] = useState<string | null>(null);
@@ -230,6 +241,28 @@ export default function SettingsPage() {
               >
                 Create
               </button>
+            </div>
+          </div>
+        </section>
+
+        {/* ── Display Preferences ──────────────────────────────────────────── */}
+        <section className="space-y-4">
+          <h2 className="text-lg font-semibold">Display Preferences</h2>
+
+          <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 space-y-3">
+            <div className="flex items-center gap-4">
+              <div className="flex-1">
+                <label className="text-sm font-medium text-gray-300">Trade history depth (N)</label>
+                <p className="text-xs text-gray-500 mt-0.5">How many recent buys / sells to average in the portfolio table columns.</p>
+              </div>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={tradeN}
+                onChange={e => saveTradeN(parseInt(e.target.value) || 5)}
+                className="w-20 rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm text-center outline-none focus:border-indigo-500"
+              />
             </div>
           </div>
         </section>

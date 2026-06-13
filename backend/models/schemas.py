@@ -198,3 +198,18 @@ class PositionSnapshot(BaseModel):
     market_value: float
     unrealized_pnl: float
     close: Optional[float] = None
+
+# --- Trade Stats ---
+
+class TradeSide(BaseModel):
+    count: int
+    avg_price: float
+    total_qty: float
+
+class TickerTradeStats(BaseModel):
+    buys: Optional[TradeSide] = None
+    sells: Optional[TradeSide] = None
+
+class TradeStatsResponse(BaseModel):
+    n: int
+    stats: dict[str, TickerTradeStats]   # ticker → stats

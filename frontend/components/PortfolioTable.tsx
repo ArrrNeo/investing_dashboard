@@ -4,12 +4,14 @@ import { useState, useRef } from "react";
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { Position, Group } from "@/lib/types";
+import type { Position, Group, TickerTradeStats } from "@/lib/types";
 
 interface Props {
   positions: Position[];
   showAccount?: boolean;
-  groups?: Group[];       // available groups for assignment dropdown
+  groups?: Group[];
+  tradeStats?: Record<string, TickerTradeStats>;
+  tradeN?: number;
 }
 
 type SortKey = keyof Position;
@@ -211,6 +213,8 @@ const ALL_COLUMNS = [
   { key: "pe_ratio",         label: "P/E",        default: false, always: false as const },
   { key: "ps_ratio",         label: "P/S",        default: false, always: false as const },
   { key: "revenue_growth",   label: "Rev Growth", default: false, always: false as const },
+  { key: "last_n_buys",      label: "Buys",       default: false, always: false as const },
+  { key: "last_n_sells",     label: "Sells",      default: false, always: false as const },
   { key: "group_name",       label: "Group",      default: true,  always: false as const },
   { key: "note",             label: "Note",       default: false, always: false as const },
 ] as const;
@@ -220,13 +224,15 @@ type ColKey = typeof ALL_COLUMNS[number]["key"];
 // ── Position row (shared by flat and grouped views) ──────────────────────────
 
 function PositionRow({
-  pos, col, groups, invalidate, indent,
+  pos, col, groups, invalidate, indent, tradeStats, tradeN = 5,
 }: {
   pos: Position;
   col: (k: ColKey) => boolean;
   groups: Group[];
   invalidate: () => void;
   indent: boolean;
+  tradeStats?: Record<string, TickerTradeStats>;
+  tradeN?: number;
 }) {
   return (
     <tr className="hover:bg-gray-900/50 transition-colors">
@@ -269,6 +275,24 @@ function PositionRow({
       {col("pe_ratio")       && <td className="px-3 py-2 tabular-nums text-gray-300">{pos.pe_ratio != null ? pos.pe_ratio.toFixed(1) : "—"}</td>}
       {col("ps_ratio")       && <td className="px-3 py-2 tabular-nums text-gray-300">{pos.ps_ratio != null ? pos.ps_ratio.toFixed(2) : "—"}</td>}
       {col("revenue_growth") && <td className="px-3 py-2"><ChgCell value={pos.revenue_growth} /></td>}
+      {col("last_n_buys") && (
+        <td className="px-3 py-2 tabular-nums text-xs">
+          {(() => {
+            const s = tradeStats?.[pos.ticker]?.buys;
+            if (!s) return <span className="text-gray-600">—</span>;
+            return <span className="text-emerald-400">{`$${s.avg_price.toFixed(2)} × ${s.total_qty % 1 === 0 ? s.total_qty : s.total_qty.toFixed(3)}`}</span>;
+          })()}
+        </td>
+      )}
+      {col("last_n_sells") && (
+        <td className="px-3 py-2 tabular-nums text-xs">
+          {(() => {
+            const s = tradeStats?.[pos.ticker]?.sells;
+            if (!s) return <span className="text-gray-600">—</span>;
+            return <span className="text-red-400">{`$${s.avg_price.toFixed(2)} × ${s.total_qty % 1 === 0 ? s.total_qty : s.total_qty.toFixed(3)}`}</span>;
+          })()}
+        </td>
+      )}
       {col("group_name") && (
         <td className="px-3 py-2 min-w-[110px]">
           {pos.asset_type === "cash"
@@ -292,7 +316,7 @@ function PositionRow({
 // ── Grouped rows renderer ─────────────────────────────────────────────────────
 
 function GroupedRows({
-  sorted, groups, totalValue, collapsed, onToggle, col, invalidate,
+  sorted, groups, totalValue, collapsed, onToggle, col, invalidate, tradeStats, tradeN = 5,
 }: {
   sorted: Position[];
   groups: Group[];
@@ -301,6 +325,8 @@ function GroupedRows({
   onToggle: (id: string) => void;
   col: (k: ColKey) => boolean;
   invalidate: () => void;
+  tradeStats?: Record<string, TickerTradeStats>;
+  tradeN?: number;
 }) {
   // Build map: group_id → positions (preserves sorted order)
   const buckets = new Map<string, Position[]>();
@@ -334,6 +360,8 @@ function GroupedRows({
     + (col("pe_ratio") ? 1 : 0)
     + (col("ps_ratio") ? 1 : 0)
     + (col("revenue_growth") ? 1 : 0)
+    + (col("last_n_buys") ? 1 : 0)
+    + (col("last_n_sells") ? 1 : 0)
     + (col("group_name") ? 1 : 0)
     + (col("note") ? 1 : 0);
 
@@ -412,7 +440,7 @@ function GroupedRows({
         rows.push(
           <PositionRow
             key={`${groupId}-${pos.ticker}-${pos.account_id}-${i}`}
-            pos={pos} col={col} groups={groups} invalidate={invalidate} indent
+            pos={pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN}
           />
         );
       });
@@ -482,7 +510,7 @@ function GroupedRows({
         rows.push(
           <PositionRow
             key={`ungrouped-${pos.ticker}-${pos.account_id}-${i}`}
-            pos={pos} col={col} groups={groups} invalidate={invalidate} indent
+            pos={pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN}
           />
         );
       });
@@ -498,7 +526,7 @@ function GroupedRows({
 
 // ── Main component ───────────────────────────────────────────────────────────
 
-export function PortfolioTable({ positions, showAccount = false, groups = [] }: Props) {
+export function PortfolioTable({ positions, showAccount = false, groups = [], tradeStats, tradeN = 5 }: Props) {
   const qc = useQueryClient();
   const invalidate = () => qc.invalidateQueries({ queryKey: ["portfolio"] });
 
@@ -663,6 +691,8 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
               {col("pe_ratio")       && <Th label="P/E" k="pe_ratio" />}
               {col("ps_ratio")       && <Th label="P/S" k="ps_ratio" />}
               {col("revenue_growth") && <Th label="Rev Growth" k="revenue_growth" />}
+              {col("last_n_buys")  && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Last {tradeN} Buys</th>}
+              {col("last_n_sells") && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Last {tradeN} Sells</th>}
               {col("group_name") && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Group</th>}
               {col("note")       && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 min-w-[140px]">Note</th>}
             </tr>
@@ -677,10 +707,12 @@ export function PortfolioTable({ positions, showAccount = false, groups = [] }: 
                   onToggle={toggleCollapse}
                   col={col}
                   invalidate={invalidate}
+                  tradeStats={tradeStats}
+                  tradeN={tradeN}
                 />
               : <>
                   {sorted.map((pos, i) => (
-                    <PositionRow key={`${pos.ticker}-${pos.account_id}-${i}`} pos={pos} col={col} groups={groups} invalidate={invalidate} indent={false} />
+                    <PositionRow key={`${pos.ticker}-${pos.account_id}-${i}`} pos={pos} col={col} groups={groups} invalidate={invalidate} indent={false} tradeStats={tradeStats} tradeN={tradeN} />
                   ))}
                   {sorted.length === 0 && (
                     <tr><td colSpan={20} className="px-3 py-10 text-center text-gray-500">No positions found</td></tr>

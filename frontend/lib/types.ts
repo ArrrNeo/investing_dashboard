@@ -131,3 +131,19 @@ export interface Group {
   created_at: string;
   tickers: string[];
 }
+
+export interface TradeSide {
+  count: number;
+  avg_price: number;
+  total_qty: number;
+}
+
+export interface TickerTradeStats {
+  buys?: TradeSide | null;
+  sells?: TradeSide | null;
+}
+
+export interface TradeStatsResponse {
+  n: number;
+  stats: Record<string, TickerTradeStats>;
+}

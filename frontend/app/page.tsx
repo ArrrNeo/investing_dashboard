@@ -68,6 +68,17 @@ export default function DashboardPage() {
     gcTime: 10 * 60 * 1000,
   });
 
+  const [tradeN] = useState<number>(() =>
+    typeof window !== "undefined" ? parseInt(localStorage.getItem("trade_history_n") || "5", 10) : 5
+  );
+
+  const { data: tradeStats } = useQuery({
+    queryKey: ["trade-stats", tradeN],
+    queryFn: () => api.orders.tradeStats(tradeN),
+    staleTime: 60 * 60 * 1000,  // orders are historical — cache 1h in React Query
+    gcTime: 2 * 60 * 60 * 1000,
+  });
+
   const isLoading  = accountsLoading || portfolioLoading;
   const updatedAt  = dataUpdatedAt ? new Date(dataUpdatedAt).toLocaleTimeString() : null;
   const enrichPending = portfolio
@@ -156,6 +167,8 @@ export default function DashboardPage() {
               positions={portfolio.positions}
               showAccount={selectedId === "ALL"}
               groups={groups}
+              tradeStats={tradeStats?.stats}
+              tradeN={tradeN}
             />
           </>
         ) : null}
