@@ -85,15 +85,16 @@ def _merge_user_data(positions: list[Position], user_id: str, db: Session) -> li
         (n.ticker, n.account_id): n
         for n in db.query(Note).filter(Note.user_id == user_id).all()
     }
-    assignments: dict[tuple, PositionGroup] = {}
+    # Groups are global: keyed by ticker only, same assignment across all accounts
+    assignments: dict[str, PositionGroup] = {}
     for pg in (db.query(PositionGroup).join(Group)
                .filter(Group.user_id == user_id).all()):
-        assignments[(pg.ticker, pg.account_id)] = pg
+        assignments[pg.ticker] = pg
 
     result = []
     for pos in positions:
         note = notes.get((pos.ticker, pos.account_id)) or notes.get((pos.ticker, None))
-        pg   = assignments.get((pos.ticker, pos.account_id))
+        pg   = assignments.get(pos.ticker)
         updates: dict = {}
         if note:
             if note.note_text:

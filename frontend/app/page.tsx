@@ -60,11 +60,11 @@ export default function DashboardPage() {
     refetch();
   }
 
-  // Fetch groups for the selected account (for inline assignment)
+  // Groups are global (not account-scoped)
   const { data: groups = [] } = useQuery({
-    queryKey: ["groups", selectedId === "ALL" ? undefined : selectedId],
-    queryFn: () => api.groups.list(selectedId === "ALL" ? undefined : selectedId),
-    staleTime: 5 * 60 * 1000,  // groups change rarely — cache 5 min
+    queryKey: ["groups"],
+    queryFn: api.groups.list,
+    staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
   });
 

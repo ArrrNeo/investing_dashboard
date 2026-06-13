@@ -66,7 +66,6 @@ class Group(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     user_id: Mapped[str] = mapped_column(String, ForeignKey("app_users.id"), nullable=False)
-    account_id: Mapped[str] = mapped_column(String, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     color: Mapped[str] = mapped_column(String, default="#6366f1")
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -82,11 +81,10 @@ class PositionGroup(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     group_id: Mapped[str] = mapped_column(String, ForeignKey("groups.id"), nullable=False)
     ticker: Mapped[str] = mapped_column(String, nullable=False)
-    account_id: Mapped[str] = mapped_column(String, nullable=False)
 
     group: Mapped["Group"] = relationship(back_populates="position_assignments")
 
-    __table_args__ = (UniqueConstraint("group_id", "ticker", "account_id"),)
+    __table_args__ = (UniqueConstraint("group_id", "ticker"),)
 
 
 class HistoricalSnapshot(Base):

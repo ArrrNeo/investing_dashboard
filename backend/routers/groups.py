@@ -11,7 +11,6 @@ router = APIRouter(prefix="/api/groups", tags=["groups"])
 def _to_out(group: Group) -> GroupOut:
     return GroupOut(
         id=group.id,
-        account_id=group.account_id,
         name=group.name,
         color=group.color,
         description=group.description,
@@ -22,14 +21,11 @@ def _to_out(group: Group) -> GroupOut:
 
 @router.get("", response_model=list[GroupOut])
 def list_groups(
-    account_id: str | None = None,
     current_user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    q = db.query(Group).filter(Group.user_id == current_user.id)
-    if account_id:
-        q = q.filter(Group.account_id == account_id)
-    return [_to_out(g) for g in q.order_by(Group.name).all()]
+    groups = db.query(Group).filter(Group.user_id == current_user.id).order_by(Group.name).all()
+    return [_to_out(g) for g in groups]
 
 
 @router.post("", response_model=GroupOut)
@@ -40,7 +36,6 @@ def create_group(
 ):
     group = Group(
         user_id=current_user.id,
-        account_id=body.account_id,
         name=body.name,
         color=body.color,
         description=body.description,
@@ -97,14 +92,13 @@ def assign_position(
 ):
     ticker = body.ticker.upper()
 
-    # Remove any existing assignment for this ticker+account
+    # Remove any existing assignment for this ticker (global — spans all accounts)
     existing = (
         db.query(PositionGroup)
         .join(Group)
         .filter(
             Group.user_id == current_user.id,
             PositionGroup.ticker == ticker,
-            PositionGroup.account_id == body.account_id,
         )
         .first()
     )
@@ -120,7 +114,6 @@ def assign_position(
         db.add(PositionGroup(
             group_id=body.group_id,
             ticker=ticker,
-            account_id=body.account_id,
         ))
 
     db.commit()

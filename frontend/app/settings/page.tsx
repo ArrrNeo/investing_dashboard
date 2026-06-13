@@ -5,7 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { Nav } from "@/components/Nav";
 import { api } from "@/lib/api";
-import type { Group, Account } from "@/lib/types";
+import type { Group } from "@/lib/types";
 
 const COLORS = [
   "#6366f1","#ec4899","#f59e0b","#10b981","#3b82f6","#ef4444","#8b5cf6","#06b6d4","#84cc16","#f97316",
@@ -46,14 +46,9 @@ export default function SettingsPage() {
 
   // ── Groups ────────────────────────────────────────────────────────────────
 
-  const { data: accounts = [] } = useQuery({ queryKey: ["accounts"], queryFn: api.accounts.list });
-  const [selectedAccount, setSelectedAccount] = useState("");
-  useEffect(() => { if (accounts.length && !selectedAccount) setSelectedAccount(accounts[0].id); }, [accounts]);
-
   const { data: groups = [] } = useQuery({
-    queryKey: ["groups", selectedAccount],
-    queryFn: () => api.groups.list(selectedAccount),
-    enabled: !!selectedAccount,
+    queryKey: ["groups"],
+    queryFn: api.groups.list,
   });
 
   const [newGroupName, setNewGroupName] = useState("");
@@ -63,7 +58,7 @@ export default function SettingsPage() {
   const [editColor, setEditColor] = useState("");
 
   const createGroup = useMutation({
-    mutationFn: () => api.groups.create({ account_id: selectedAccount, name: newGroupName, color: newGroupColor }),
+    mutationFn: () => api.groups.create({ name: newGroupName, color: newGroupColor }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["groups"] }); setNewGroupName(""); },
   });
 
@@ -164,15 +159,6 @@ export default function SettingsPage() {
           <h2 className="text-lg font-semibold">Position Groups</h2>
           <p className="text-sm text-gray-400">Groups let you tag positions with a color label. Assign positions from the Portfolio table.</p>
 
-          {/* Account picker */}
-          <select
-            value={selectedAccount}
-            onChange={e => setSelectedAccount(e.target.value)}
-            className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500"
-          >
-            {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-          </select>
-
           {/* Existing groups */}
           {groups.length > 0 && (
             <div className="space-y-2">
@@ -239,7 +225,7 @@ export default function SettingsPage() {
               </div>
               <button
                 onClick={() => createGroup.mutate()}
-                disabled={!newGroupName.trim() || !selectedAccount}
+                disabled={!newGroupName.trim()}
                 className="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-medium hover:bg-indigo-500 disabled:opacity-50"
               >
                 Create

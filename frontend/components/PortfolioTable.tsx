@@ -145,7 +145,7 @@ function GroupCell({ pos, groups, onChanged }: { pos: Position; groups: Group[];
 
   const assign = useMutation({
     mutationFn: (groupId: string | null) =>
-      api.groups.assign({ ticker: pos.ticker, account_id: pos.account_id, group_id: groupId }),
+      api.groups.assign({ ticker: pos.ticker, group_id: groupId }),
 
     // Optimistically update the cached portfolio before the request completes
     onMutate: async (groupId) => {
@@ -158,7 +158,7 @@ function GroupCell({ pos, groups, onChanged }: { pos: Position; groups: Group[];
           return {
             ...old,
             positions: old.positions.map(p =>
-              p.ticker === pos.ticker && p.account_id === pos.account_id
+              p.ticker === pos.ticker
                 ? { ...p, group_id: groupId, group_name: group?.name ?? null, group_color: group?.color ?? null }
                 : p
             ),
@@ -173,7 +173,7 @@ function GroupCell({ pos, groups, onChanged }: { pos: Position; groups: Group[];
     },
   });
 
-  const accountGroups = groups.filter(g => g.account_id === pos.account_id);
+  const allGroups = groups;
 
   return (
     <select
@@ -183,7 +183,7 @@ function GroupCell({ pos, groups, onChanged }: { pos: Position; groups: Group[];
       style={{ color: pos.group_color ?? undefined }}
     >
       <option value="">— no group —</option>
-      {accountGroups.map(g => (
+      {allGroups.map(g => (
         <option key={g.id} value={g.id} style={{ color: g.color }}>{g.name}</option>
       ))}
     </select>

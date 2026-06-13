@@ -155,7 +155,6 @@ class NoteOut(BaseModel):
 # --- Groups ---
 
 class GroupCreate(BaseModel):
-    account_id: str
     name: str
     color: str = "#6366f1"
     description: Optional[str] = None
@@ -171,7 +170,6 @@ class GroupOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
-    account_id: str
     name: str
     color: str
     description: Optional[str]
@@ -181,7 +179,6 @@ class GroupOut(BaseModel):
 
 class GroupAssign(BaseModel):
     ticker: str
-    account_id: str
     group_id: Optional[str] = None   # None = remove from any group
 
 

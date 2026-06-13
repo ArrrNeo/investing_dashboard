@@ -96,14 +96,13 @@ export const api = {
     delete: (id: string) => request<void>(`/api/notes/${id}`, { method: "DELETE" }),
   },
   groups: {
-    list: (accountId?: string) =>
-      request<Group[]>(`/api/groups${accountId ? `?account_id=${accountId}` : ""}`),
-    create: (body: { account_id: string; name: string; color: string; description?: string }) =>
+    list: () => request<Group[]>("/api/groups"),
+    create: (body: { name: string; color: string; description?: string }) =>
       request<Group>("/api/groups", { method: "POST", body: JSON.stringify(body) }),
     update: (id: string, body: { name?: string; color?: string; description?: string }) =>
       request<Group>(`/api/groups/${id}`, { method: "PUT", body: JSON.stringify(body) }),
     delete: (id: string) => request<void>(`/api/groups/${id}`, { method: "DELETE" }),
-    assign: (body: { ticker: string; account_id: string; group_id?: string | null }) =>
+    assign: (body: { ticker: string; group_id?: string | null }) =>
       request<{ status: string }>("/api/groups/assign", { method: "POST", body: JSON.stringify(body) }),
   },
   historical: {

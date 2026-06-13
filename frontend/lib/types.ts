@@ -125,7 +125,6 @@ export interface PositionSnapshot {
 
 export interface Group {
   id: string;
-  account_id: string;
   name: string;
   color: string;
   description: string | null;
