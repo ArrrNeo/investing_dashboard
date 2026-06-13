@@ -84,14 +84,16 @@ export default function DashboardPage() {
     return () => clearInterval(id);
   }, [needsEnrich]);
 
-  // Auto-refetch every 10s while enrichment is pending — use ref to avoid refetch in deps
+  // Auto-refetch every 15s while enrichment is pending.
+  // IMPORTANT: refetch must NOT be in deps — it changes on every render and
+  // would cause infinite interval recreation. Store it in a ref instead.
   const refetchRef = useRef(refetch);
-  refetchRef.current = refetch;
+  useEffect(() => { refetchRef.current = refetch; });
   useEffect(() => {
     if (!needsEnrich) return;
-    const id = setInterval(() => refetchRef.current(), 10_000);
+    const id = setInterval(() => refetchRef.current(), 15_000);
     return () => clearInterval(id);
-  }, [needsEnrich]); // intentionally omit refetch — stable ref via refetchRef
+  }, [needsEnrich]); // only re-run when enrichment state changes
 
   const navRight = (
     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${marketOpen ? "bg-emerald-900/60 text-emerald-300" : "bg-gray-800 text-gray-400"}`}>
