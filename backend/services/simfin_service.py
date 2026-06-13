@@ -7,6 +7,7 @@ Two API calls per ticker on cache miss; 24h cache.
 Free tier covers ~5,000 US stocks with current data (no delay observed).
 """
 
+import time
 from pathlib import Path
 
 import httpx
@@ -19,13 +20,25 @@ _TTL = 24 * 3600
 _BASE = "https://backend.simfin.com/api/v3"
 
 
+_MIN_INTERVAL = 1.1  # seconds between API calls to avoid 429
+
+
 class SimFinService:
     def __init__(self):
         self._cache = CacheManager(_CACHE_DIR)
         self._http = httpx.Client(timeout=15)
+        self._last_call: float = 0.0
 
     def _headers(self) -> dict:
         return {"Authorization": f"api-key {settings.SIMFIN_API_KEY}"}
+
+    def _get(self, path: str, params: dict) -> httpx.Response:
+        """Rate-limited GET — enforces minimum interval between calls."""
+        gap = time.monotonic() - self._last_call
+        if gap < _MIN_INTERVAL:
+            time.sleep(_MIN_INTERVAL - gap)
+        self._last_call = time.monotonic()
+        return self._http.get(f"{_BASE}{path}", headers=self._headers(), params=params)
 
     def get_fundamentals(self, ticker: str) -> dict:
         """
@@ -42,10 +55,9 @@ class SimFinService:
 
         try:
             # Quarterly income statements (last 8 quarters = TTM + prior TTM)
-            r = self._http.get(
-                f"{_BASE}/companies/statements/compact",
-                headers=self._headers(),
-                params={"ticker": ticker, "statements": "pl", "period": "q1,q2,q3,q4"},
+            r = self._get(
+                "/companies/statements/compact",
+                {"ticker": ticker, "statements": "pl", "period": "q1,q2,q3,q4"},
             )
             r.raise_for_status()
             data = r.json()
@@ -70,10 +82,9 @@ class SimFinService:
                             result["revenue_growth"] = round((ttm_rev / prev_rev - 1) * 100, 2)
 
                     # Share price + shares outstanding for market cap
-                    r2 = self._http.get(
-                        f"{_BASE}/companies/prices/compact",
-                        headers=self._headers(),
-                        params={"ticker": ticker, "start": rows[-1][2]},  # from last report date
+                    r2 = self._get(
+                        "/companies/prices/compact",
+                        {"ticker": ticker, "start": rows[-1][2]},
                     )
                     r2.raise_for_status()
                     price_data = r2.json()
