@@ -22,6 +22,13 @@ _BASE = "https://backend.simfin.com/api/v3"
 
 _MIN_INTERVAL = 1.1  # seconds between API calls to avoid 429
 
+# SimFin uses the "root" ticker for share classes (e.g. GOOG covers GOOGL)
+_TICKER_ALIAS: dict[str, str] = {
+    "GOOGL": "GOOG",
+    "BRK.B": "BRK-B",
+    "BRK.A": "BRK-A",
+}
+
 
 class SimFinService:
     def __init__(self):
@@ -50,6 +57,9 @@ class SimFinService:
         if cached is not None:
             return cached
 
+        # Use alias if SimFin tracks a different ticker symbol for this security
+        query_ticker = _TICKER_ALIAS.get(ticker, ticker)
+
         result: dict = {"pe_ratio": None, "ps_ratio": None, "revenue_growth": None}
         any_success = False
 
@@ -57,7 +67,7 @@ class SimFinService:
             # Quarterly income statements (last 8 quarters = TTM + prior TTM)
             r = self._get(
                 "/companies/statements/compact",
-                {"ticker": ticker, "statements": "pl", "period": "q1,q2,q3,q4"},
+                {"ticker": query_ticker, "statements": "pl", "period": "q1,q2,q3,q4"},
             )
             r.raise_for_status()
             data = r.json()
@@ -84,7 +94,7 @@ class SimFinService:
                     # Share price + shares outstanding for market cap
                     r2 = self._get(
                         "/companies/prices/compact",
-                        {"ticker": ticker, "start": rows[-1][2]},
+                        {"ticker": query_ticker, "start": rows[-1][2]},
                     )
                     r2.raise_for_status()
                     price_data = r2.json()
