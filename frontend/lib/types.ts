@@ -35,6 +35,7 @@ export interface Position {
   rsi: number | null;
   sector: string | null;
   industry: string | null;
+  market_cap: number | null;
   prev_close: number | null;
   day_change_pct: number | null;
   one_week_change: number | null;

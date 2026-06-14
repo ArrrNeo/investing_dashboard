@@ -82,6 +82,7 @@ class Position(BaseModel):
     rsi: Optional[float] = None
     sector: Optional[str] = None
     industry: Optional[str] = None
+    market_cap: Optional[float] = None
     prev_close: Optional[float] = None
     day_change_pct: Optional[float] = None
     one_week_change: Optional[float] = None
