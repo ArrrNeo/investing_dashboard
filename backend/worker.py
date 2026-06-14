@@ -35,6 +35,7 @@ from services.snaptrade_service import snaptrade
 from services.polygon_service import polygon
 from services.simfin_service import simfin
 from services.fmp_service import fmp
+from services.yfinance_service import yfinance_svc
 from services.activity_service import sync_account
 from services.auth_service import decrypt_secret
 
@@ -339,6 +340,14 @@ def _refresh_fundamentals(ticker: str, db):
         # SimFin had no data — try FMP
         try:
             data = fmp.get_fundamentals(ticker) or data
+        except Exception:
+            pass
+    if not any(data.values()):
+        # FMP also empty — yfinance fallback for ADRs / foreign stocks
+        # NOTE: yfinance is for dev/personal use only — replace with a licensed
+        # international fundamentals API (e.g. FMP International) before commercial launch.
+        try:
+            data = yfinance_svc.get_fundamentals(ticker) or data
         except Exception:
             pass
 
