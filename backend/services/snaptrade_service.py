@@ -84,6 +84,32 @@ class SnapTradeService:
 
     # --- Orders ---
 
+    def get_account_activities(self, user_id: str, user_secret: str, account_id: str,
+                               start_date=None, limit: int = 1000) -> list[dict]:
+        """Fetch full account activity history with pagination (BUY/SELL/DIVIDEND etc.)."""
+        from datetime import date as _date
+        if start_date is None:
+            start_date = _date(2020, 1, 1)
+        all_acts = []
+        offset = 0
+        while True:
+            resp = self.client.account_information.get_account_activities(
+                user_id=user_id, user_secret=user_secret,
+                account_id=account_id,
+                start_date=start_date,
+                limit=limit,
+                offset=offset,
+            )
+            body = resp.body or {}
+            page = body.get("data", []) if isinstance(body, dict) else body
+            all_acts.extend(page)
+            pagination = body.get("pagination", {}) if isinstance(body, dict) else {}
+            total = pagination.get("total", len(all_acts))
+            if len(all_acts) >= total or len(page) < limit:
+                break
+            offset += limit
+        return all_acts
+
     def get_cash_balance(self, user_id: str, user_secret: str, account_id: str) -> float:
         """Return USD cash balance for an account. Returns 0.0 on error."""
         try:

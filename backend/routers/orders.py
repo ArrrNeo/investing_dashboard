@@ -81,11 +81,11 @@ def get_trade_stats(
     n: int = 5,
     current_user: AppUser = Depends(get_current_user),
 ):
-    """Return per-ticker last-N buy and sell stats across all accounts (executed orders only)."""
-    cache_key = f"trade_stats_{current_user.id}"
+    """Return per-ticker last-N buy and sell stats using full account activity history."""
+    cache_key = f"trade_stats_acts_{current_user.id}"
     cached = _order_cache.get(cache_key, _ORDER_CACHE_TTL)
     if cached:
-        all_orders = [Order(**o) for o in cached]
+        raw_acts = cached
     else:
         user_secret = decrypt_secret(current_user.snaptrade_user_secret)
         try:
@@ -93,42 +93,46 @@ def get_trade_stats(
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
 
-        all_orders = []
+        raw_acts = []
         for acct in accounts:
             try:
-                raw = snaptrade.get_orders(
-                    current_user.snaptrade_user_id, user_secret, acct["id"], state="all"
+                acts = snaptrade.get_account_activities(
+                    current_user.snaptrade_user_id, user_secret, acct["id"]
                 )
-                for raw_order in raw:
-                    o = _parse_order(raw_order, acct["id"], acct.get("name", acct["id"]))
-                    if o:
-                        all_orders.append(o)
+                for a in acts:
+                    a["_account_id"] = acct["id"]
+                raw_acts.extend(acts)
             except Exception:
                 continue
 
-        all_orders.sort(
-            key=lambda o: o.time_placed or datetime.min.replace(tzinfo=timezone.utc),
-            reverse=True,
-        )
-        _order_cache.set(cache_key, [o.model_dump() for o in all_orders])
+        # Sort newest first by trade_date
+        raw_acts.sort(key=lambda a: a.get("trade_date") or "", reverse=True)
+        _order_cache.set(cache_key, raw_acts)
 
-    # Group executed stock/etf orders by ticker, newest-first (already sorted)
-    buys: dict[str, list[Order]] = defaultdict(list)
-    sells: dict[str, list[Order]] = defaultdict(list)
-    for o in all_orders:
-        if o.status != "EXECUTED" or o.filled_quantity <= 0 or o.execution_price is None:
+    # Group BUY/SELL activities by ticker
+    buys: dict[str, list] = defaultdict(list)
+    sells: dict[str, list] = defaultdict(list)
+    for a in raw_acts:
+        act_type = a.get("type", "")
+        sym = (a.get("symbol") or {}).get("symbol") or (a.get("currency_universal_symbol") or {}).get("symbol")
+        if not sym:
             continue
-        if o.action == "BUY":
-            buys[o.ticker].append(o)
-        elif o.action == "SELL":
-            sells[o.ticker].append(o)
+        units = float(a.get("units") or 0)
+        price = float(a.get("price") or 0)
+        if units == 0 or price == 0:
+            continue
+        ticker = sym.upper()
+        if act_type == "BUY":
+            buys[ticker].append({"units": abs(units), "price": price})
+        elif act_type == "SELL":
+            sells[ticker].append({"units": abs(units), "price": price})
 
-    def _side(orders: list[Order], limit: int) -> TradeSide | None:
-        taken = orders[:limit]
+    def _side(entries: list, limit: int) -> TradeSide | None:
+        taken = entries[:limit]
         if not taken:
             return None
-        total_qty = sum(o.filled_quantity for o in taken)
-        avg_price = sum(o.execution_price * o.filled_quantity for o in taken) / total_qty if total_qty else 0
+        total_qty = sum(e["units"] for e in taken)
+        avg_price = sum(e["price"] * e["units"] for e in taken) / total_qty if total_qty else 0
         return TradeSide(count=len(taken), avg_price=round(avg_price, 4), total_qty=round(total_qty, 6))
 
     all_tickers = set(buys) | set(sells)
