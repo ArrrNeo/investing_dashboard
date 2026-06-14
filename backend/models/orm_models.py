@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Float, Boolean, DateTime, ForeignKey, Text, UniqueConstraint
+from sqlalchemy import String, Float, Boolean, DateTime, ForeignKey, Text, UniqueConstraint, Integer
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from models.database import Base
 
@@ -122,3 +122,87 @@ class AccountActivity(Base):
     trade_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+# ---------------------------------------------------------------------------
+# Proactive cache tables — written by worker.py, read by API routers
+# ---------------------------------------------------------------------------
+
+class PositionCache(Base):
+    """Live positions per user per account — refreshed by worker every 5/60 min."""
+    __tablename__ = "positions_cache"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("app_users.id"), nullable=False, index=True)
+    account_id: Mapped[str] = mapped_column(String, nullable=False)
+    account_name: Mapped[str] = mapped_column(String, nullable=False)
+    ticker: Mapped[str] = mapped_column(String, nullable=False)
+    asset_type: Mapped[str] = mapped_column(String, nullable=False)  # stock/etf/option/crypto/cash
+    units: Mapped[float] = mapped_column(Float, nullable=False)
+    price: Mapped[float] = mapped_column(Float, nullable=False)
+    cost_basis: Mapped[float] = mapped_column(Float, nullable=False)
+    market_value: Mapped[float] = mapped_column(Float, nullable=False)
+    unrealized_pnl: Mapped[float] = mapped_column(Float, nullable=False)
+    unrealized_pnl_pct: Mapped[float] = mapped_column(Float, nullable=False)
+    description: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Option fields
+    option_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    strike_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    expiry_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    days_to_expiry: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    __table_args__ = (UniqueConstraint("user_id", "account_id", "ticker", "asset_type"),)
+
+
+class TickerMarketData(Base):
+    """Polygon OHLCV-derived metrics — shared across all users, refreshed daily."""
+    __tablename__ = "ticker_market_data"
+
+    ticker: Mapped[str] = mapped_column(String, primary_key=True)
+    rsi: Mapped[float | None] = mapped_column(Float, nullable=True)
+    week_52_high: Mapped[float | None] = mapped_column(Float, nullable=True)
+    week_52_low: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class TickerDetails(Base):
+    """Polygon reference data — shared across all users, refreshed daily."""
+    __tablename__ = "ticker_details"
+
+    ticker: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str | None] = mapped_column(String, nullable=True)
+    sector: Mapped[str | None] = mapped_column(String, nullable=True)
+    industry: Mapped[str | None] = mapped_column(String, nullable=True)
+    market_cap: Mapped[float | None] = mapped_column(Float, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class TickerFundamentals(Base):
+    """SimFin/FMP fundamentals — shared across all users, refreshed daily."""
+    __tablename__ = "ticker_fundamentals"
+
+    ticker: Mapped[str] = mapped_column(String, primary_key=True)
+    pe_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ps_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    revenue_growth: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class WorkerJob(Base):
+    """
+    Job queue for the background worker.
+    Priority 1 = urgent (user-triggered), 2 = normal, 3 = low.
+    """
+    __tablename__ = "worker_jobs"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str | None] = mapped_column(String, ForeignKey("app_users.id"), nullable=True, index=True)
+    job_type: Mapped[str] = mapped_column(String, nullable=False)  # positions|market_data|fundamentals|activities
+    target: Mapped[str | None] = mapped_column(String, nullable=True)  # account_id or ticker
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=2, index=True)
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)

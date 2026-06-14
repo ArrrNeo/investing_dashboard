@@ -1,29 +1,25 @@
 from datetime import datetime, timezone
-from pathlib import Path
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy import func
+
 from models.database import get_db
-from models.orm_models import AppUser, Note, Group, PositionGroup
+from models.orm_models import (
+    AppUser, Note, Group, PositionGroup,
+    PositionCache, TickerMarketData, TickerDetails, TickerFundamentals,
+)
 from models.schemas import Position, PortfolioResponse
 from services.auth_service import get_current_user, decrypt_secret
 from services.snaptrade_service import snaptrade
-from services.enrichment_service import enrich_positions
-from cache.cache_manager import CacheManager, market_aware_ttl
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 
-_pos_cache = CacheManager(Path(__file__).parent.parent / "cache" / "positions")
 
-def _positions_ttl() -> int:
-    return market_aware_ttl(5 * 60, 60 * 60)  # 5 min open, 60 min closed
-
+# ---------------------------------------------------------------------------
+# Cold-start helpers (only used when positions_cache is empty for the user)
+# ---------------------------------------------------------------------------
 
 def _parse_position(raw: dict, account_id: str, account_name: str) -> Position | None:
-    """Parse a SnapTrade v11 position dict into a Position schema.
-
-    Shape: {"instrument": {"kind", "symbol", "description", ...}, "units", "price", "cost_basis"}
-    Options additionally have: "option_type", "strike_price", "expiration_date", "underlying".
-    """
     instrument = raw.get("instrument") or {}
     kind = instrument.get("kind", "stock")
 
@@ -79,149 +75,243 @@ def _parse_position(raw: dict, account_id: str, account_name: str) -> Position |
     )
 
 
-def _cash_position(account_id: str, account_name: str, cash: float) -> Position:
-    return Position(
-        ticker="CASH",
-        description="Cash & Cash Equivalents",
-        asset_type="cash",
-        units=1.0,
-        price=round(cash, 2),
-        market_value=round(cash, 2),
-        average_purchase_price=cash,
-        unrealized_pnl=0.0,
-        unrealized_pnl_pct=0.0,
-        account_id=account_id,
-        account_name=account_name,
-    )
+def _cold_start_fetch(user: AppUser, db: Session, account_id: str | None = None) -> None:
+    """
+    Fetch positions live from SnapTrade and write them into positions_cache.
+    Only called when the cache is empty (first ever load).
+    """
+    from models.orm_models import PositionCache
+    user_secret = decrypt_secret(user.snaptrade_user_secret)
+    try:
+        accounts = snaptrade.get_accounts(user.snaptrade_user_id, user_secret)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
+
+    now = datetime.now(timezone.utc)
+    for acct in accounts:
+        if account_id and acct["id"] != account_id:
+            continue
+        acct_id   = acct["id"]
+        acct_name = acct.get("name", acct_id)
+        try:
+            raw_positions = snaptrade.get_positions(user.snaptrade_user_id, user_secret, acct_id)
+            cash = snaptrade.get_cash_balance(user.snaptrade_user_id, user_secret, acct_id)
+        except Exception:
+            continue
+
+        db.query(PositionCache).filter(
+            PositionCache.user_id == user.id,
+            PositionCache.account_id == acct_id,
+        ).delete(synchronize_session=False)
+
+        if cash > 0:
+            db.add(PositionCache(
+                user_id=user.id, account_id=acct_id, account_name=acct_name,
+                ticker="CASH", asset_type="cash",
+                units=1.0, price=round(cash, 2), cost_basis=cash,
+                market_value=round(cash, 2), unrealized_pnl=0.0,
+                unrealized_pnl_pct=0.0, description="Cash & Cash Equivalents",
+                fetched_at=now,
+            ))
+
+        # Aggregate multiple lots of the same (ticker, asset_type) into one row
+        agg: dict[tuple, dict] = {}
+        for raw in raw_positions:
+            pos = _parse_position(raw, acct_id, acct_name)
+            if not pos:
+                continue
+            key = (pos.ticker, pos.asset_type)
+            if key not in agg:
+                agg[key] = {
+                    "ticker": pos.ticker, "asset_type": pos.asset_type,
+                    "description": pos.description,
+                    "option_type": pos.option_type, "strike_price": pos.strike_price,
+                    "expiry_date": pos.expiry_date, "days_to_expiry": pos.days_to_expiry,
+                    "units": 0.0, "cost_basis_total": 0.0, "market_value": 0.0,
+                    "unrealized_pnl": 0.0, "price": pos.price,
+                }
+            r = agg[key]
+            r["units"]          += pos.units
+            r["cost_basis_total"] += pos.average_purchase_price * pos.units
+            r["market_value"]   += pos.market_value
+            r["unrealized_pnl"] += pos.unrealized_pnl
+
+        for r in agg.values():
+            avg_cost = r["cost_basis_total"] / r["units"] if r["units"] else 0.0
+            pnl_pct = round((r["price"] - avg_cost) / avg_cost * 100, 2) if avg_cost else 0.0
+            db.add(PositionCache(
+                user_id=user.id, account_id=acct_id, account_name=acct_name,
+                ticker=r["ticker"], asset_type=r["asset_type"],
+                units=r["units"], price=r["price"], cost_basis=avg_cost,
+                market_value=round(r["market_value"], 4),
+                unrealized_pnl=round(r["unrealized_pnl"], 2),
+                unrealized_pnl_pct=pnl_pct,
+                description=r["description"],
+                option_type=r["option_type"], strike_price=r["strike_price"],
+                expiry_date=r["expiry_date"], days_to_expiry=r["days_to_expiry"],
+                fetched_at=now,
+            ))
+    db.commit()
 
 
-def _merge_user_data(positions: list[Position], user_id: str, db: Session) -> list[Position]:
-    """Merge SQLite notes and group assignments into positions."""
+# ---------------------------------------------------------------------------
+# DB → Position assembly
+# ---------------------------------------------------------------------------
+
+def _cache_rows_to_positions(
+    rows: list[PositionCache],
+    market: dict[str, TickerMarketData],
+    details: dict[str, TickerDetails],
+    fundamentals: dict[str, TickerFundamentals],
+    notes: dict,
+    assignments: dict,
+) -> list[Position]:
+    positions = []
+    for row in rows:
+        t = row.ticker
+        md = market.get(t)
+        det = details.get(t)
+        fund = fundamentals.get(t)
+        note = notes.get((t, row.account_id)) or notes.get((t, None))
+        pg   = assignments.get(t)
+
+        pos = Position(
+            ticker=t,
+            description=row.description or t,
+            asset_type=row.asset_type,
+            units=row.units,
+            price=row.price,
+            market_value=row.market_value,
+            average_purchase_price=row.cost_basis,
+            unrealized_pnl=row.unrealized_pnl,
+            unrealized_pnl_pct=row.unrealized_pnl_pct,
+            account_id=row.account_id,
+            account_name=row.account_name,
+            option_type=row.option_type,
+            strike_price=row.strike_price,
+            expiry_date=row.expiry_date,
+            days_to_expiry=row.days_to_expiry,
+            # Market data
+            rsi=md.rsi if md else None,
+            week_52_high=md.week_52_high if md else None,
+            week_52_low=md.week_52_low if md else None,
+            # Details
+            sector=det.sector if det else None,
+            market_cap=det.market_cap if det else None,
+            # Fundamentals
+            pe_ratio=fund.pe_ratio if fund else None,
+            ps_ratio=fund.ps_ratio if fund else None,
+            revenue_growth=fund.revenue_growth if fund else None,
+            # User data
+            note=note.note_text if note else None,
+            comment=note.comment if note else None,
+            group_id=pg.group_id if pg else None,
+            group_name=pg.group.name if pg else None,
+            group_color=pg.group.color if pg else None,
+        )
+        positions.append(pos)
+    return positions
+
+
+def _load_enrichment(tickers: set[str], user_id: str, db: Session):
+    """Load all supporting data from DB for a set of tickers."""
+    market = {r.ticker: r for r in db.query(TickerMarketData).filter(
+        TickerMarketData.ticker.in_(tickers)).all()} if tickers else {}
+
+    details = {r.ticker: r for r in db.query(TickerDetails).filter(
+        TickerDetails.ticker.in_(tickers)).all()} if tickers else {}
+
+    fundamentals = {r.ticker: r for r in db.query(TickerFundamentals).filter(
+        TickerFundamentals.ticker.in_(tickers)).all()} if tickers else {}
+
     notes = {
         (n.ticker, n.account_id): n
         for n in db.query(Note).filter(Note.user_id == user_id).all()
     }
-    # Groups are global: keyed by ticker only, same assignment across all accounts
-    assignments: dict[str, PositionGroup] = {}
+    assignments: dict = {}
     for pg in (db.query(PositionGroup).join(Group)
                .filter(Group.user_id == user_id).all()):
         assignments[pg.ticker] = pg
 
-    result = []
-    for pos in positions:
-        note = notes.get((pos.ticker, pos.account_id)) or notes.get((pos.ticker, None))
-        pg   = assignments.get(pos.ticker)
-        updates: dict = {}
-        if note:
-            if note.note_text:
-                updates["note"] = note.note_text
-            if note.comment:
-                updates["comment"] = note.comment
-        if pg:
-            updates["group_id"]    = pg.group_id
-            updates["group_name"]  = pg.group.name
-            updates["group_color"] = pg.group.color
-        result.append(pos.model_copy(update=updates) if updates else pos)
-    return result
+    return market, details, fundamentals, notes, assignments
 
 
 def _build_response(
     account_id: str,
     account_name: str,
-    positions: list[Position],
-    background_tasks: BackgroundTasks,
+    cache_rows: list[PositionCache],
     user_id: str,
     db: Session,
 ) -> PortfolioResponse:
-    enriched  = enrich_positions(positions, background_tasks)
-    with_data = _merge_user_data(enriched, user_id, db)
-    total_value = sum(p.market_value for p in with_data)
-    total_pnl   = sum(p.unrealized_pnl for p in with_data)
+    tickers = {r.ticker for r in cache_rows if r.asset_type not in ("cash",)}
+    market, details, fundamentals, notes, assignments = _load_enrichment(tickers, user_id, db)
+    positions = _cache_rows_to_positions(cache_rows, market, details, fundamentals, notes, assignments)
+
+    data_as_of = min((r.fetched_at for r in cache_rows), default=datetime.now(timezone.utc))
+    if data_as_of.tzinfo is None:
+        data_as_of = data_as_of.replace(tzinfo=timezone.utc)
+
     return PortfolioResponse(
         account_id=account_id,
         account_name=account_name,
-        positions=with_data,
-        total_market_value=round(total_value, 2),
-        total_unrealized_pnl=round(total_pnl, 2),
-        position_count=len(with_data),
-        last_updated=datetime.now(timezone.utc),
+        positions=positions,
+        total_market_value=round(sum(p.market_value for p in positions), 2),
+        total_unrealized_pnl=round(sum(p.unrealized_pnl for p in positions), 2),
+        position_count=len(positions),
+        last_updated=data_as_of,
     )
 
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
 
 @router.get("/{account_id}", response_model=PortfolioResponse)
 def get_portfolio(
     account_id: str,
-    background_tasks: BackgroundTasks,
     current_user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
-    force: bool = False,
 ):
-    user_secret = decrypt_secret(current_user.snaptrade_user_secret)
-    cache_key   = f"positions_{current_user.id}_{account_id}"
-    ttl         = _positions_ttl()
+    rows = db.query(PositionCache).filter(
+        PositionCache.user_id == current_user.id,
+        PositionCache.account_id == account_id,
+    ).all()
 
-    cached = None if force else _pos_cache.get(cache_key, ttl)
-    if cached:
-        positions    = [Position(**p) for p in cached["positions"]]
-        account_name = cached["account_name"]
-    else:
-        try:
-            accounts = snaptrade.get_accounts(current_user.snaptrade_user_id, user_secret)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
+    if not rows:
+        _cold_start_fetch(current_user, db, account_id=account_id)
+        rows = db.query(PositionCache).filter(
+            PositionCache.user_id == current_user.id,
+            PositionCache.account_id == account_id,
+        ).all()
 
+    try:
+        accounts = snaptrade.get_accounts(
+            current_user.snaptrade_user_id,
+            decrypt_secret(current_user.snaptrade_user_secret),
+        )
         account_name = next(
             (a.get("name", account_id) for a in accounts if a["id"] == account_id),
             account_id,
         )
-        try:
-            raw_positions = snaptrade.get_positions(current_user.snaptrade_user_id, user_secret, account_id)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
+    except Exception:
+        account_name = rows[0].account_name if rows else account_id
 
-        positions = [p for raw in raw_positions if (p := _parse_position(raw, account_id, account_name))]
-        cash = snaptrade.get_cash_balance(current_user.snaptrade_user_id, user_secret, account_id)
-        if cash > 0:
-            positions = [_cash_position(account_id, account_name, cash)] + positions
-        _pos_cache.set(cache_key, {"account_name": account_name, "positions": [p.model_dump() for p in positions]})
-
-    return _build_response(account_id, account_name, positions, background_tasks, current_user.id, db)
+    return _build_response(account_id, account_name, rows, current_user.id, db)
 
 
 @router.get("/ALL/accounts", response_model=PortfolioResponse)
 def get_all_portfolios(
-    background_tasks: BackgroundTasks,
     current_user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
-    force: bool = False,
 ):
-    user_secret = decrypt_secret(current_user.snaptrade_user_secret)
-    cache_key   = f"positions_{current_user.id}_ALL"
-    ttl         = _positions_ttl()
+    rows = db.query(PositionCache).filter(
+        PositionCache.user_id == current_user.id,
+    ).all()
 
-    cached = None if force else _pos_cache.get(cache_key, ttl)
-    if cached:
-        all_positions = [Position(**p) for p in cached["positions"]]
-    else:
-        try:
-            accounts = snaptrade.get_accounts(current_user.snaptrade_user_id, user_secret)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
+    if not rows:
+        _cold_start_fetch(current_user, db)
+        rows = db.query(PositionCache).filter(
+            PositionCache.user_id == current_user.id,
+        ).all()
 
-        all_positions = []
-        for acct in accounts:
-            acct_id   = acct["id"]
-            acct_name = acct.get("name", acct_id)
-            try:
-                raw = snaptrade.get_positions(current_user.snaptrade_user_id, user_secret, acct_id)
-                acct_positions = [p for raw_pos in raw if (p := _parse_position(raw_pos, acct_id, acct_name))]
-                cash = snaptrade.get_cash_balance(current_user.snaptrade_user_id, user_secret, acct_id)
-                if cash > 0:
-                    acct_positions = [_cash_position(acct_id, acct_name, cash)] + acct_positions
-                all_positions.extend(acct_positions)
-            except Exception:
-                continue
-
-        _pos_cache.set(cache_key, {"positions": [p.model_dump() for p in all_positions]})
-
-    return _build_response("ALL", "All Accounts", all_positions, background_tasks, current_user.id, db)
+    return _build_response("ALL", "All Accounts", rows, current_user.id, db)

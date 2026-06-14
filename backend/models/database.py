@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 from config import settings
 
@@ -13,6 +13,13 @@ engine = create_engine(
     max_overflow=40,
     pool_timeout=60,
 )
+
+# Enable WAL mode for SQLite so worker writes don't block API reads
+if _is_sqlite:
+    @event.listens_for(engine, "connect")
+    def _set_wal(dbapi_conn, _):
+        dbapi_conn.execute("PRAGMA journal_mode=WAL")
+        dbapi_conn.execute("PRAGMA synchronous=NORMAL")
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 

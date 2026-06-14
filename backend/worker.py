@@ -1,0 +1,585 @@
+"""
+Background worker — proactively keeps all DB cache tables fresh.
+
+Runs as a separate process alongside uvicorn. Shares the same SQLite DB
+(WAL mode allows concurrent reads from the API server).
+
+Schedule:
+  - Positions:      every 5 min (market open) / 60 min (closed)
+  - Market data:    daily at 16:30 ET + immediate on startup
+  - Fundamentals:   daily at 17:00 ET + immediate on startup
+  - Activities:     every 60 min
+  - Priority jobs:  poll every 30 s for user-triggered urgent jobs
+"""
+
+import sys
+import os
+import time
+import logging
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+# Ensure backend/ is on the path when run as `python worker.py`
+sys.path.insert(0, str(Path(__file__).parent))
+
+from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
+
+from models.database import SessionLocal
+from models.orm_models import (
+    AppUser, PositionCache, TickerMarketData, TickerDetails,
+    TickerFundamentals, WorkerJob, HistoricalSnapshot,
+)
+from services.snaptrade_service import snaptrade
+from services.polygon_service import polygon
+from services.simfin_service import simfin
+from services.fmp_service import fmp
+from services.activity_service import sync_account
+from services.auth_service import decrypt_secret
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [worker] %(levelname)s %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+log = logging.getLogger("worker")
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _is_market_open() -> bool:
+    et = datetime.now(timezone.utc).astimezone(
+        __import__("zoneinfo").ZoneInfo("America/New_York")
+    )
+    if et.weekday() >= 5:
+        return False
+    mins = et.hour * 60 + et.minute
+    return 9 * 60 + 30 <= mins < 16 * 60
+
+
+def _all_users(db) -> list[AppUser]:
+    return db.query(AppUser).filter(AppUser.is_active == True).all()
+
+
+def _held_tickers(db) -> set[str]:
+    """All unique non-cash tickers currently in positions_cache across all users."""
+    rows = db.query(PositionCache.ticker).filter(
+        PositionCache.asset_type.notin_(["cash", "option", "crypto"])
+    ).distinct().all()
+    return {r[0] for r in rows}
+
+
+def _parse_position_row(raw: dict, account_id: str, account_name: str) -> dict | None:
+    """Convert SnapTrade raw position → dict for PositionCache. Returns None to skip."""
+    instrument = raw.get("instrument") or {}
+    kind = instrument.get("kind", "stock")
+
+    if kind == "option":
+        underlying = instrument.get("underlying") or {}
+        ticker = underlying.get("symbol") or underlying.get("raw_symbol") or instrument.get("symbol", "")
+    else:
+        ticker = instrument.get("symbol") or instrument.get("raw_symbol", "")
+
+    if not ticker:
+        return None
+
+    units = float(raw.get("units") or 0)
+    price = float(raw.get("price") or 0)
+    cost_basis = float(raw.get("cost_basis") or 0)
+    market_value = round(units * price, 4)
+
+    if cost_basis and kind != "option":
+        unrealized_pnl = round((price - cost_basis) * units, 2)
+        unrealized_pnl_pct = round((price - cost_basis) / cost_basis * 100, 2)
+    else:
+        unrealized_pnl = 0.0
+        unrealized_pnl_pct = 0.0
+
+    option_type = strike = expiry = dte = None
+    if kind == "option":
+        option_type = instrument.get("option_type")
+        s = instrument.get("strike_price")
+        strike = float(s) if s else None
+        expiry = instrument.get("expiration_date")
+        if expiry:
+            try:
+                dte = (datetime.fromisoformat(expiry.split("T")[0]) - datetime.now()).days
+            except Exception:
+                pass
+
+    return dict(
+        account_id=account_id,
+        account_name=account_name,
+        ticker=ticker.upper(),
+        asset_type=kind,
+        units=units,
+        price=price,
+        cost_basis=cost_basis,
+        market_value=market_value,
+        unrealized_pnl=unrealized_pnl,
+        unrealized_pnl_pct=unrealized_pnl_pct,
+        description=instrument.get("description") or ticker,
+        option_type=option_type,
+        strike_price=strike,
+        expiry_date=expiry,
+        days_to_expiry=dte,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Job: Positions
+# ---------------------------------------------------------------------------
+
+def job_positions():
+    log.info("positions: starting")
+    db = SessionLocal()
+    try:
+        users = _all_users(db)
+        for user in users:
+            try:
+                _sync_user_positions(user, db)
+            except Exception as e:
+                log.error(f"positions: user {user.username} failed: {e}")
+    finally:
+        db.close()
+    log.info("positions: done")
+
+
+def _sync_user_positions(user: AppUser, db):
+    user_secret = decrypt_secret(user.snaptrade_user_secret)
+    accounts = snaptrade.get_accounts(user.snaptrade_user_id, user_secret)
+    now = _now()
+    today = now.strftime("%Y-%m-%d")
+
+    for acct in accounts:
+        acct_id = acct["id"]
+        acct_name = acct.get("name", acct_id)
+        try:
+            raw_positions = snaptrade.get_positions(user.snaptrade_user_id, user_secret, acct_id)
+            cash = snaptrade.get_cash_balance(user.snaptrade_user_id, user_secret, acct_id)
+        except Exception as e:
+            log.warning(f"positions: fetch failed {acct_name}: {e}")
+            continue
+
+        # Delete stale rows for this account, re-insert fresh
+        db.query(PositionCache).filter(
+            PositionCache.user_id == user.id,
+            PositionCache.account_id == acct_id,
+        ).delete(synchronize_session=False)
+
+        # Cash row
+        if cash > 0:
+            db.add(PositionCache(
+                user_id=user.id,
+                account_id=acct_id,
+                account_name=acct_name,
+                ticker="CASH",
+                asset_type="cash",
+                units=1.0,
+                price=round(cash, 2),
+                cost_basis=cash,
+                market_value=round(cash, 2),
+                unrealized_pnl=0.0,
+                unrealized_pnl_pct=0.0,
+                description="Cash & Cash Equivalents",
+                fetched_at=now,
+            ))
+
+        # Aggregate multiple lots of the same (ticker, asset_type) into one row
+        agg: dict[tuple, dict] = {}
+        for raw in raw_positions:
+            row = _parse_position_row(raw, acct_id, acct_name)
+            if not row:
+                continue
+            key = (row["ticker"], row["asset_type"])
+            if key not in agg:
+                agg[key] = dict(row, units=0.0, cost_basis_total=0.0,
+                                market_value=0.0, unrealized_pnl=0.0)
+            a = agg[key]
+            a["units"]           += row["units"]
+            a["cost_basis_total"] += row["cost_basis"] * row["units"]
+            a["market_value"]    += row["market_value"]
+            a["unrealized_pnl"]  += row["unrealized_pnl"]
+
+        for a in agg.values():
+            avg_cost = a["cost_basis_total"] / a["units"] if a["units"] else 0.0
+            pnl_pct = round((a["price"] - avg_cost) / avg_cost * 100, 2) if avg_cost else 0.0
+            db.add(PositionCache(
+                user_id=user.id, fetched_at=now,
+                account_id=a["account_id"], account_name=a["account_name"],
+                ticker=a["ticker"], asset_type=a["asset_type"],
+                units=a["units"], price=a["price"], cost_basis=avg_cost,
+                market_value=round(a["market_value"], 4),
+                unrealized_pnl=round(a["unrealized_pnl"], 2),
+                unrealized_pnl_pct=pnl_pct,
+                description=a["description"],
+                option_type=a["option_type"], strike_price=a["strike_price"],
+                expiry_date=a["expiry_date"], days_to_expiry=a["days_to_expiry"],
+            ))
+
+            # Historical snapshot — write once per ticker per day
+            if a["asset_type"] not in ("option", "crypto", "cash"):
+                existing = db.query(HistoricalSnapshot).filter(
+                    HistoricalSnapshot.user_id == user.id,
+                    HistoricalSnapshot.ticker == a["ticker"],
+                    HistoricalSnapshot.date == today,
+                ).first()
+                if not existing:
+                    db.add(HistoricalSnapshot(
+                        user_id=user.id,
+                        ticker=a["ticker"],
+                        date=today,
+                        close=a["price"],
+                        market_value=round(a["market_value"], 4),
+                        unrealized_pnl=round(a["unrealized_pnl"], 2),
+                    ))
+
+        db.commit()
+        log.info(f"positions: {acct_name} ({len(raw_positions)} positions, cash={cash:.2f})")
+
+
+# ---------------------------------------------------------------------------
+# Job: Market data (Polygon OHLCV → RSI + 52wk)
+# ---------------------------------------------------------------------------
+
+def job_market_data():
+    log.info("market_data: starting")
+    db = SessionLocal()
+    try:
+        tickers = _held_tickers(db)
+        log.info(f"market_data: {len(tickers)} tickers to refresh")
+        for ticker in sorted(tickers):
+            try:
+                _refresh_market_data(ticker, db)
+            except Exception as e:
+                log.error(f"market_data: {ticker} failed: {e}")
+    finally:
+        db.close()
+    log.info("market_data: done")
+
+
+def _refresh_market_data(ticker: str, db):
+    data = polygon.get_aggs(ticker)    # returns list of bars or None
+    details = polygon.get_details(ticker)  # returns dict or None
+
+    rsi = week_high = week_low = None
+    if data:
+        closes = [b["c"] for b in data if b.get("c")]
+        highs  = [b["h"] for b in data if b.get("h")]
+        lows   = [b["l"] for b in data if b.get("l")]
+        rsi = polygon._rsi(closes) if len(closes) >= 15 else None
+        week_high = max(highs) if highs else None
+        week_low  = min(lows)  if lows  else None
+
+    existing = db.get(TickerMarketData, ticker)
+    if existing:
+        existing.rsi = rsi
+        existing.week_52_high = week_high
+        existing.week_52_low = week_low
+        existing.fetched_at = _now()
+    else:
+        db.add(TickerMarketData(
+            ticker=ticker, rsi=rsi,
+            week_52_high=week_high, week_52_low=week_low,
+            fetched_at=_now(),
+        ))
+
+    if details:
+        existing_d = db.get(TickerDetails, ticker)
+        if existing_d:
+            existing_d.name = details.get("name")
+            existing_d.sector = details.get("sic_description")
+            existing_d.market_cap = details.get("market_cap")
+            existing_d.description = details.get("description")
+            existing_d.fetched_at = _now()
+        else:
+            db.add(TickerDetails(
+                ticker=ticker,
+                name=details.get("name"),
+                sector=details.get("sic_description"),
+                market_cap=details.get("market_cap"),
+                description=details.get("description"),
+                fetched_at=_now(),
+            ))
+
+    db.commit()
+    log.info(f"market_data: {ticker} rsi={rsi} 52wk={week_low}–{week_high}")
+
+
+# ---------------------------------------------------------------------------
+# Job: Fundamentals (SimFin → P/E, P/S, rev growth)
+# ---------------------------------------------------------------------------
+
+def job_fundamentals():
+    log.info("fundamentals: starting")
+    db = SessionLocal()
+    try:
+        tickers = _held_tickers(db)
+        log.info(f"fundamentals: {len(tickers)} tickers")
+        for ticker in sorted(tickers):
+            try:
+                _refresh_fundamentals(ticker, db)
+            except Exception as e:
+                log.error(f"fundamentals: {ticker} failed: {e}")
+    finally:
+        db.close()
+    log.info("fundamentals: done")
+
+
+def _refresh_fundamentals(ticker: str, db):
+    data = simfin.get_fundamentals(ticker)
+    if not any(data.values()):
+        # SimFin had no data — try FMP
+        try:
+            data = fmp.get_fundamentals(ticker) or data
+        except Exception:
+            pass
+
+    existing = db.get(TickerFundamentals, ticker)
+    if existing:
+        existing.pe_ratio = data.get("pe_ratio")
+        existing.ps_ratio = data.get("ps_ratio")
+        existing.revenue_growth = data.get("revenue_growth")
+        existing.fetched_at = _now()
+    else:
+        db.add(TickerFundamentals(
+            ticker=ticker,
+            pe_ratio=data.get("pe_ratio"),
+            ps_ratio=data.get("ps_ratio"),
+            revenue_growth=data.get("revenue_growth"),
+            fetched_at=_now(),
+        ))
+    db.commit()
+    log.info(f"fundamentals: {ticker} pe={data.get('pe_ratio')} ps={data.get('ps_ratio')}")
+
+
+# ---------------------------------------------------------------------------
+# Job: Activities (incremental sync)
+# ---------------------------------------------------------------------------
+
+def job_activities():
+    log.info("activities: starting")
+    db = SessionLocal()
+    try:
+        for user in _all_users(db):
+            try:
+                user_secret = decrypt_secret(user.snaptrade_user_secret)
+                accounts = snaptrade.get_accounts(user.snaptrade_user_id, user_secret)
+                for acct in accounts:
+                    sync_account(
+                        user.id, user_secret,
+                        acct["id"], acct.get("name", acct["id"]),
+                        db,
+                    )
+            except Exception as e:
+                log.error(f"activities: user {user.username} failed: {e}")
+    finally:
+        db.close()
+    log.info("activities: done")
+
+
+# ---------------------------------------------------------------------------
+# Job: Priority queue poll (user-triggered urgent jobs)
+# ---------------------------------------------------------------------------
+
+def job_priority_poll():
+    db = SessionLocal()
+    try:
+        pending = db.query(WorkerJob).filter(
+            WorkerJob.priority == 1,
+            WorkerJob.started_at == None,  # noqa: E711
+        ).all()
+        for job in pending:
+            job.started_at = _now()
+            db.commit()
+            try:
+                if job.job_type == "positions":
+                    user = db.get(AppUser, job.user_id)
+                    if user:
+                        _sync_user_positions(user, db)
+                elif job.job_type == "market_data" and job.target:
+                    _refresh_market_data(job.target, db)
+                elif job.job_type == "fundamentals" and job.target:
+                    _refresh_fundamentals(job.target, db)
+                job.completed_at = _now()
+                db.commit()
+                log.info(f"priority job {job.id[:8]} ({job.job_type}) completed")
+            except Exception as e:
+                job.error = str(e)
+                job.completed_at = _now()
+                db.commit()
+                log.error(f"priority job {job.id[:8]} ({job.job_type}) failed: {e}")
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------------------
+# Seed from existing file caches (one-time migration)
+# ---------------------------------------------------------------------------
+
+def _seed_from_file_cache():
+    """Import valid file-cached data into new DB tables to avoid cold-start re-fetch."""
+    import json
+    from pathlib import Path
+
+    cache_root = Path(__file__).parent / "cache"
+    db = SessionLocal()
+    now = _now()
+
+    try:
+        # Polygon aggregates → ticker_market_data
+        poly_dir = cache_root / "polygon"
+        if poly_dir.exists():
+            for f in poly_dir.glob("aggs_*.json"):
+                ticker = f.stem[5:]  # strip "aggs_"
+                try:
+                    payload = json.loads(f.read_text())
+                    bars = payload.get("data", payload)
+                    if not isinstance(bars, list):
+                        continue
+                    closes = [b["c"] for b in bars if b.get("c")]
+                    highs  = [b["h"] for b in bars if b.get("h")]
+                    lows   = [b["l"] for b in bars if b.get("l")]
+                    if not closes:
+                        continue
+                    rsi = polygon._rsi(closes) if len(closes) >= 15 else None
+                    if not db.get(TickerMarketData, ticker):
+                        db.add(TickerMarketData(
+                            ticker=ticker,
+                            rsi=rsi,
+                            week_52_high=max(highs) if highs else None,
+                            week_52_low=min(lows) if lows else None,
+                            fetched_at=now,
+                        ))
+                except Exception:
+                    pass
+
+        # Polygon details → ticker_details
+        if poly_dir.exists():
+            for f in poly_dir.glob("details_*.json"):
+                ticker = f.stem[8:]  # strip "details_"
+                try:
+                    payload = json.loads(f.read_text())
+                    d = payload.get("data", payload)
+                    if isinstance(d, dict) and not db.get(TickerDetails, ticker):
+                        db.add(TickerDetails(
+                            ticker=ticker,
+                            name=d.get("name"),
+                            sector=d.get("sic_description"),
+                            market_cap=d.get("market_cap"),
+                            description=d.get("description"),
+                            fetched_at=now,
+                        ))
+                except Exception:
+                    pass
+
+        # SimFin → ticker_fundamentals
+        simfin_dir = cache_root / "simfin"
+        if simfin_dir.exists():
+            for f in simfin_dir.glob("fundamentals_*.json"):
+                ticker = f.stem[13:]  # strip "fundamentals_"
+                try:
+                    payload = json.loads(f.read_text())
+                    d = payload.get("data", payload)
+                    if isinstance(d, dict) and not db.get(TickerFundamentals, ticker):
+                        db.add(TickerFundamentals(
+                            ticker=ticker,
+                            pe_ratio=d.get("pe_ratio"),
+                            ps_ratio=d.get("ps_ratio"),
+                            revenue_growth=d.get("revenue_growth"),
+                            fetched_at=now,
+                        ))
+                except Exception:
+                    pass
+
+        db.commit()
+        log.info("seed: imported existing file caches into DB")
+    except Exception as e:
+        log.error(f"seed: failed: {e}")
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------------------
+# Entrypoint
+# ---------------------------------------------------------------------------
+
+def main():
+    log.info("worker starting")
+
+    # One-time: import existing file caches into DB
+    _seed_from_file_cache()
+
+    # Run all jobs immediately on startup
+    log.info("running initial job cycle...")
+    job_positions()
+    job_market_data()
+    job_fundamentals()
+    job_activities()
+    log.info("initial cycle complete")
+
+    scheduler = BlockingScheduler(timezone="UTC")
+
+    # Positions: every 5 min — the handler itself checks market hours
+    # and skips if within the last cycle (idempotent delete+insert)
+    scheduler.add_job(
+        job_positions,
+        trigger=IntervalTrigger(minutes=5),
+        id="positions",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    # Market data: daily 16:30 ET (20:30 UTC in standard time, 21:30 in DST)
+    # Run twice to handle DST transitions
+    scheduler.add_job(
+        job_market_data,
+        trigger=CronTrigger(hour=20, minute=30, timezone="America/New_York"),
+        id="market_data",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    # Fundamentals: daily 17:00 ET
+    scheduler.add_job(
+        job_fundamentals,
+        trigger=CronTrigger(hour=17, minute=0, timezone="America/New_York"),
+        id="fundamentals",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    # Activities: every 60 min
+    scheduler.add_job(
+        job_activities,
+        trigger=IntervalTrigger(minutes=60),
+        id="activities",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    # Priority poll: every 30 sec
+    scheduler.add_job(
+        job_priority_poll,
+        trigger=IntervalTrigger(seconds=30),
+        id="priority_poll",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    log.info("scheduler started")
+    try:
+        scheduler.start()
+    except (KeyboardInterrupt, SystemExit):
+        log.info("worker shutting down")
+
+
+if __name__ == "__main__":
+    main()

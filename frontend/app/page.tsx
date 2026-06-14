@@ -20,12 +20,16 @@ function isMarketOpen(): boolean {
 const MARKET_INTERVAL = 5  * 60 * 1000;
 const CLOSED_INTERVAL = 60 * 60 * 1000;
 
+// How stale is too stale before showing the amber banner
+const STALE_THRESHOLD_OPEN   = 6 * 60 * 1000;   // 6 min during market hours
+const STALE_THRESHOLD_CLOSED = 65 * 60 * 1000;   // 65 min outside hours
+
 export default function DashboardPage() {
   const router = useRouter();
-  const [selectedId, setSelectedId]   = useState<string>(
+  const [selectedId, setSelectedId] = useState<string>(
     () => (typeof window !== "undefined" && localStorage.getItem("selected_account")) || "ALL"
   );
-  const [marketOpen, setMarketOpen]   = useState(isMarketOpen);
+  const [marketOpen, setMarketOpen] = useState(isMarketOpen);
 
   useEffect(() => {
     if (!localStorage.getItem("token")) { router.push("/login"); return; }
@@ -41,26 +45,14 @@ export default function DashboardPage() {
     refetchInterval,
   });
 
-  const forceRef = useRef(false);
-
-  const { data: portfolio, isLoading: portfolioLoading, error, dataUpdatedAt, refetch } = useQuery({
+  const { data: portfolio, isLoading: portfolioLoading, error, refetch } = useQuery({
     queryKey: ["portfolio", selectedId],
-    queryFn: () => {
-      const force = forceRef.current;
-      forceRef.current = false;
-      return selectedId === "ALL" ? api.portfolio.all(force) : api.portfolio.get(selectedId, force);
-    },
+    queryFn: () => selectedId === "ALL" ? api.portfolio.all() : api.portfolio.get(selectedId),
     enabled: typeof window !== "undefined" && !!localStorage.getItem("token"),
     refetchInterval,
     staleTime: 4 * 60 * 1000,
   });
 
-  function forceRefresh() {
-    forceRef.current = true;
-    refetch();
-  }
-
-  // Groups are global (not account-scoped)
   const { data: groups = [] } = useQuery({
     queryKey: ["groups"],
     queryFn: api.groups.list,
@@ -75,12 +67,28 @@ export default function DashboardPage() {
   const { data: tradeStats } = useQuery({
     queryKey: ["trade-stats", tradeN],
     queryFn: () => api.orders.tradeStats(tradeN),
-    staleTime: 60 * 60 * 1000,  // orders are historical — cache 1h in React Query
+    staleTime: 60 * 60 * 1000,
     gcTime: 2 * 60 * 60 * 1000,
   });
 
-  const isLoading  = accountsLoading || portfolioLoading;
-  const updatedAt  = dataUpdatedAt ? new Date(dataUpdatedAt).toLocaleTimeString() : null;
+  const isLoading = accountsLoading || portfolioLoading;
+
+  // Staleness banner — based on last_updated from the backend (worker fetch time)
+  const dataAsOf = portfolio?.last_updated ? new Date(portfolio.last_updated) : null;
+  const stalenessMs = dataAsOf ? Date.now() - dataAsOf.getTime() : 0;
+  const staleThreshold = marketOpen ? STALE_THRESHOLD_OPEN : STALE_THRESHOLD_CLOSED;
+  const isStale = !!dataAsOf && stalenessMs > staleThreshold;
+
+  function formatAge(ms: number): string {
+    const mins = Math.floor(ms / 60_000);
+    if (mins < 1) return "just now";
+    if (mins === 1) return "1 min ago";
+    if (mins < 60) return `${mins} min ago`;
+    const hrs = Math.floor(mins / 60);
+    return hrs === 1 ? "1 hr ago" : `${hrs} hrs ago`;
+  }
+
+  // Enrichment pending — worker is still populating market data for some tickers
   const enrichPending = portfolio
     ? [...new Set(portfolio.positions
         .filter(p => p.rsi == null && p.asset_type !== "option" && p.asset_type !== "crypto" && p.asset_type !== "cash")
@@ -88,7 +96,6 @@ export default function DashboardPage() {
     : [];
   const needsEnrich = enrichPending.length > 0;
 
-  // Animated dots for enrichment indicator
   const [dots, setDots] = useState(".");
   useEffect(() => {
     if (!needsEnrich) return;
@@ -96,16 +103,14 @@ export default function DashboardPage() {
     return () => clearInterval(id);
   }, [needsEnrich]);
 
-  // Auto-refetch every 15s while enrichment is pending.
-  // IMPORTANT: refetch must NOT be in deps — it changes on every render and
-  // would cause infinite interval recreation. Store it in a ref instead.
+  // Poll every 15s while enrichment is pending (worker populates DB, we re-read)
   const refetchRef = useRef(refetch);
   useEffect(() => { refetchRef.current = refetch; });
   useEffect(() => {
     if (!needsEnrich) return;
     const id = setInterval(() => refetchRef.current(), 15_000);
     return () => clearInterval(id);
-  }, [needsEnrich]); // only re-run when enrichment state changes
+  }, [needsEnrich]);
 
   const navRight = (
     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${marketOpen ? "bg-emerald-900/60 text-emerald-300" : "bg-gray-800 text-gray-400"}`}>
@@ -118,19 +123,22 @@ export default function DashboardPage() {
       <Nav right={navRight} />
 
       <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-6">
-        {updatedAt && (
-          <div className="flex items-center gap-3">
-            <p className="text-xs text-gray-500">
-              Updated {updatedAt} · auto-refresh every {marketOpen ? "5m" : "60m"} · cached {marketOpen ? "5m" : "60m"}
-            </p>
-            <button
-              onClick={forceRefresh}
-              disabled={portfolioLoading}
-              className="rounded border border-gray-700 bg-gray-800 px-2 py-0.5 text-xs text-gray-400 hover:bg-gray-700 disabled:opacity-40"
-            >
-              ↺ Refresh now
-            </button>
+
+        {/* Staleness banner */}
+        {isStale && (
+          <div className="flex items-center gap-2 rounded-lg border border-amber-800 bg-amber-900/20 px-4 py-2 text-sm text-amber-300">
+            <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+            </svg>
+            <span>Data as of {formatAge(stalenessMs)} — background worker refreshing</span>
           </div>
+        )}
+
+        {/* Status line */}
+        {dataAsOf && !isStale && (
+          <p className="text-xs text-gray-500">
+            Data as of {formatAge(stalenessMs)} · worker refreshes every {marketOpen ? "5m" : "60m"}
+          </p>
         )}
 
         {accountsLoading ? (
