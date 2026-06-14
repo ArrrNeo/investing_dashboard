@@ -7,7 +7,7 @@ Free tier provides:
   /v1/indicators/rsi/{ticker}                       → RSI (unused: calculated from bars)
 
 Rate limit: 5 calls/min → enforce 12-second minimum gap between calls.
-Cache strategy: aggregates 4h, details 24h.
+Cache strategy: aggregates 24h, details 24h (all data is end-of-day).
 """
 
 import time
@@ -21,7 +21,7 @@ from config import settings
 from cache.cache_manager import CacheManager
 
 _CACHE_DIR = Path(__file__).parent.parent / "cache" / "polygon"
-_AGG_TTL = 4 * 3600    # 4 hours
+_AGG_TTL = 24 * 3600   # 24 hours — RSI/52wk are end-of-day metrics
 _DETAIL_TTL = 24 * 3600  # 24 hours
 _RATE_INTERVAL = 12.5   # seconds between calls (≤ 5/min)
 
