@@ -163,6 +163,11 @@ class TickerMarketData(Base):
     rsi: Mapped[float | None] = mapped_column(Float, nullable=True)
     week_52_high: Mapped[float | None] = mapped_column(Float, nullable=True)
     week_52_low: Mapped[float | None] = mapped_column(Float, nullable=True)
+    prev_close: Mapped[float | None] = mapped_column(Float, nullable=True)
+    day_change_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    one_week_change: Mapped[float | None] = mapped_column(Float, nullable=True)
+    one_month_change: Mapped[float | None] = mapped_column(Float, nullable=True)
+    one_year_change: Mapped[float | None] = mapped_column(Float, nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

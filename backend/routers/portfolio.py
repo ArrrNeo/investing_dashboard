@@ -195,6 +195,11 @@ def _cache_rows_to_positions(
             rsi=md.rsi if md else None,
             week_52_high=md.week_52_high if md else None,
             week_52_low=md.week_52_low if md else None,
+            prev_close=md.prev_close if md else None,
+            day_change_pct=md.day_change_pct if md else None,
+            one_week_change=md.one_week_change if md else None,
+            one_month_change=md.one_month_change if md else None,
+            one_year_change=md.one_year_change if md else None,
             # Details
             sector=det.sector if det else None,
             market_cap=det.market_cap if det else None,

@@ -270,25 +270,34 @@ def _refresh_market_data(ticker: str, db):
     data = polygon.get_aggs(ticker)    # returns list of bars or None
     details = polygon.get_details(ticker)  # returns dict or None
 
-    rsi = week_high = week_low = None
-    if data:
-        closes = [b["c"] for b in data if b.get("c")]
-        highs  = [b["h"] for b in data if b.get("h")]
-        lows   = [b["l"] for b in data if b.get("l")]
-        rsi = polygon._rsi(closes) if len(closes) >= 15 else None
-        week_high = max(highs) if highs else None
-        week_low  = min(lows)  if lows  else None
+    # Use the current price from positions_cache for derive_enrichment
+    pos_row = db.query(PositionCache).filter(PositionCache.ticker == ticker).first()
+    current_price = pos_row.price if pos_row else 0.0
+
+    en = polygon.derive_enrichment(ticker, current_price, data or [], details or {})
 
     existing = db.get(TickerMarketData, ticker)
     if existing:
-        existing.rsi = rsi
-        existing.week_52_high = week_high
-        existing.week_52_low = week_low
+        existing.rsi            = en.get("rsi")
+        existing.week_52_high   = en.get("week_52_high")
+        existing.week_52_low    = en.get("week_52_low")
+        existing.prev_close     = en.get("prev_close")
+        existing.day_change_pct = en.get("day_change_pct")
+        existing.one_week_change  = en.get("one_week_change")
+        existing.one_month_change = en.get("one_month_change")
+        existing.one_year_change  = en.get("one_year_change")
         existing.fetched_at = _now()
     else:
         db.add(TickerMarketData(
-            ticker=ticker, rsi=rsi,
-            week_52_high=week_high, week_52_low=week_low,
+            ticker=ticker,
+            rsi=en.get("rsi"),
+            week_52_high=en.get("week_52_high"),
+            week_52_low=en.get("week_52_low"),
+            prev_close=en.get("prev_close"),
+            day_change_pct=en.get("day_change_pct"),
+            one_week_change=en.get("one_week_change"),
+            one_month_change=en.get("one_month_change"),
+            one_year_change=en.get("one_year_change"),
             fetched_at=_now(),
         ))
 
@@ -311,7 +320,7 @@ def _refresh_market_data(ticker: str, db):
             ))
 
     db.commit()
-    log.info(f"market_data: {ticker} rsi={rsi} 52wk={week_low}–{week_high}")
+    log.info(f"market_data: {ticker} rsi={en.get('rsi')} 52wk={en.get('week_52_low')}–{en.get('week_52_high')} 1y={en.get('one_year_change')}")
 
 
 # ---------------------------------------------------------------------------
