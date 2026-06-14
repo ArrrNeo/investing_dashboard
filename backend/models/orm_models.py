@@ -104,3 +104,21 @@ class HistoricalSnapshot(Base):
     unrealized_pnl: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     __table_args__ = (UniqueConstraint("user_id", "ticker", "date"),)
+
+
+class AccountActivity(Base):
+    __tablename__ = "account_activities"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)   # SnapTrade activity ID
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("app_users.id"), nullable=False, index=True)
+    account_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    account_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    ticker: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    type: Mapped[str | None] = mapped_column(String, nullable=True)   # BUY, SELL, DIVIDEND, …
+    units: Mapped[float | None] = mapped_column(Float, nullable=True)
+    price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fee: Mapped[float | None] = mapped_column(Float, nullable=True)
+    trade_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

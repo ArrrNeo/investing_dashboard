@@ -1,15 +1,14 @@
+import threading
 from collections import defaultdict
 from datetime import datetime, timezone
-from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException
-from models.orm_models import AppUser
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from sqlalchemy.orm import Session
+from sqlalchemy import func
+from models.database import get_db
+from models.orm_models import AppUser, AccountActivity
 from models.schemas import Order, TradeSide, TickerTradeStats, TradeStatsResponse
 from services.auth_service import get_current_user, decrypt_secret
 from services.snaptrade_service import snaptrade
-from cache.cache_manager import CacheManager
-
-_order_cache = CacheManager(Path(__file__).parent.parent / "cache" / "orders")
-_ORDER_CACHE_TTL = 24 * 3600  # orders are historical; refresh daily
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -76,71 +75,65 @@ def _parse_order(raw: dict, account_id: str, account_name: str) -> Order | None:
 
 
 
+def _bg_sync(user_id: str, enc_secret: str) -> None:
+    """Run incremental activity sync in a daemon thread (non-blocking)."""
+    from models.database import SessionLocal
+    from services.activity_service import sync_all_accounts
+    db = SessionLocal()
+    try:
+        sync_all_accounts(user_id, enc_secret, db)
+    finally:
+        db.close()
+
+
 @router.get("/trade-stats", response_model=TradeStatsResponse)
 def get_trade_stats(
     n: int = 5,
     current_user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-    """Return per-ticker last-N buy and sell stats using full account activity history."""
-    cache_key = f"trade_stats_acts_{current_user.id}"
-    cached = _order_cache.get(cache_key, _ORDER_CACHE_TTL)
-    if cached:
-        raw_acts = cached
+    """Return per-ticker last-N buy/sell stats, served from local DB with background sync."""
+    from services.activity_service import sync_all_accounts, query_trade_stats
+
+    has_data = db.query(func.count(AccountActivity.id)).filter(
+        AccountActivity.user_id == current_user.id
+    ).scalar() or 0
+
+    if not has_data:
+        # First-ever request: foreground sync so the response has data
+        sync_all_accounts(current_user.id, current_user.snaptrade_user_secret, db, force=True)
     else:
-        user_secret = decrypt_secret(current_user.snaptrade_user_secret)
-        try:
-            accounts = snaptrade.get_accounts(current_user.snaptrade_user_id, user_secret)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
+        # Data exists: serve from DB immediately and refresh in the background
+        t = threading.Thread(
+            target=_bg_sync,
+            args=(current_user.id, current_user.snaptrade_user_secret),
+            daemon=True,
+        )
+        t.start()
 
-        raw_acts = []
-        for acct in accounts:
-            try:
-                acts = snaptrade.get_account_activities(
-                    current_user.snaptrade_user_id, user_secret, acct["id"]
-                )
-                for a in acts:
-                    a["_account_id"] = acct["id"]
-                raw_acts.extend(acts)
-            except Exception:
-                continue
-
-        # Sort newest first by trade_date
-        raw_acts.sort(key=lambda a: a.get("trade_date") or "", reverse=True)
-        _order_cache.set(cache_key, raw_acts)
-
-    # Group BUY/SELL activities by ticker
-    buys: dict[str, list] = defaultdict(list)
-    sells: dict[str, list] = defaultdict(list)
-    for a in raw_acts:
-        act_type = a.get("type", "")
-        sym = (a.get("symbol") or {}).get("symbol") or (a.get("currency_universal_symbol") or {}).get("symbol")
-        if not sym:
-            continue
-        units = float(a.get("units") or 0)
-        price = float(a.get("price") or 0)
-        if units == 0 or price == 0:
-            continue
-        ticker = sym.upper()
-        if act_type == "BUY":
-            buys[ticker].append({"units": abs(units), "price": price})
-        elif act_type == "SELL":
-            sells[ticker].append({"units": abs(units), "price": price})
-
-    def _side(entries: list, limit: int) -> TradeSide | None:
-        taken = entries[:limit]
-        if not taken:
-            return None
-        total_qty = sum(e["units"] for e in taken)
-        avg_price = sum(e["price"] * e["units"] for e in taken) / total_qty if total_qty else 0
-        return TradeSide(count=len(taken), avg_price=round(avg_price, 4), total_qty=round(total_qty, 6))
-
-    all_tickers = set(buys) | set(sells)
+    raw = query_trade_stats(current_user.id, n, db)
     stats = {
-        ticker: TickerTradeStats(buys=_side(buys[ticker], n), sells=_side(sells[ticker], n))
-        for ticker in all_tickers
+        ticker: TickerTradeStats(
+            buys=TradeSide(**v["buys"]) if v.get("buys") else None,
+            sells=TradeSide(**v["sells"]) if v.get("sells") else None,
+        )
+        for ticker, v in raw.items()
     }
     return TradeStatsResponse(n=n, stats=stats)
+
+
+@router.post("/sync", status_code=202)
+def trigger_sync(
+    current_user: AppUser = Depends(get_current_user),
+):
+    """Manually trigger a full activity re-sync in the background."""
+    t = threading.Thread(
+        target=_bg_sync,
+        args=(current_user.id, current_user.snaptrade_user_secret),
+        daemon=True,
+    )
+    t.start()
+    return {"status": "sync started"}
 
 
 @router.get("/{account_id}", response_model=list[Order])
