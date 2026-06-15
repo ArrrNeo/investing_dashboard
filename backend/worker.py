@@ -29,7 +29,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from models.database import SessionLocal
 from models.orm_models import (
     AppUser, PositionCache, TickerMarketData, TickerDetails,
-    TickerFundamentals, WorkerJob, HistoricalSnapshot,
+    TickerFundamentals, WorkerJob, HistoricalSnapshot, AccountActivity,
 )
 from services.snaptrade_service import snaptrade
 from services.polygon_service import polygon
@@ -153,6 +153,49 @@ def job_positions():
     log.info("positions: done")
 
 
+def _option_cost_basis_from_activities(
+    user_id: str, account_id: str, ticker: str,
+    strike: float | None, expiry: str | None, option_type: str | None,
+    db,
+) -> float | None:
+    """
+    Derive average open price for an option leg from account_activities.
+    Matches BUY/SELL-to-open rows by ticker + strike keyword in description.
+    Returns per-contract price (already multiplied by 100 for dollar value)
+    or None if no matching activity found.
+    """
+    if not strike or not option_type:
+        return None
+
+    strike_str = str(int(strike)) if strike == int(strike) else str(strike)
+    opt_lower = option_type.lower()  # "call" or "put"
+
+    acts = db.query(AccountActivity).filter(
+        AccountActivity.user_id == user_id,
+        AccountActivity.account_id == account_id,
+        AccountActivity.ticker == ticker,
+    ).all()
+
+    opens: list[tuple[float, float]] = []  # (units, price_per_contract)
+    for a in acts:
+        desc = (a.description or "").lower()
+        # Match strike and option type in description
+        if strike_str not in desc or opt_lower not in desc:
+            continue
+        if "to open" not in desc:
+            continue
+        opens.append((abs(a.units or 0), abs(a.price or 0) * 100))
+
+    if not opens:
+        return None
+
+    total_units = sum(u for u, _ in opens)
+    if total_units == 0:
+        return None
+    wavg = sum(u * p for u, p in opens) / total_units
+    return round(wavg, 2)
+
+
 def _sync_user_positions(user: AppUser, db):
     user_secret = decrypt_secret(user.snaptrade_user_secret)
     accounts = snaptrade.get_accounts(user.snaptrade_user_id, user_secret)
@@ -215,15 +258,34 @@ def _sync_user_positions(user: AppUser, db):
             a["unrealized_pnl"]  += row["unrealized_pnl"]
 
         for a in agg.values():
-            avg_cost = a["cost_basis_total"] / a["units"] if a["units"] else 0.0
-            pnl_pct = round((a["price"] - avg_cost) / avg_cost * 100, 2) if avg_cost else 0.0
+            if a["asset_type"] == "option":
+                # Derive cost basis from activity history (SnapTrade doesn't send it)
+                activity_cost = _option_cost_basis_from_activities(
+                    user.id, a["account_id"], a["ticker"],
+                    a.get("strike_price"), a.get("expiry_date"), a.get("option_type"),
+                    db,
+                )
+                avg_cost = activity_cost or 0.0
+            else:
+                avg_cost = a["cost_basis_total"] / a["units"] if a["units"] else 0.0
+
+            if avg_cost and a["price"]:
+                pnl_dollar = round((a["price"] - avg_cost) * abs(a["units"]), 2)
+                # For short legs (negative units), gain when price falls below cost
+                if a["units"] and a["units"] < 0:
+                    pnl_dollar = round((avg_cost - a["price"]) * abs(a["units"]), 2)
+                pnl_pct = round(pnl_dollar / (avg_cost * abs(a["units"])) * 100, 2) if avg_cost else 0.0
+            else:
+                pnl_dollar = a["unrealized_pnl"]
+                pnl_pct = 0.0
+
             db.add(PositionCache(
                 user_id=user.id, fetched_at=now,
                 account_id=a["account_id"], account_name=a["account_name"],
                 ticker=a["ticker"], asset_type=a["asset_type"],
                 units=a["units"], price=a["price"], cost_basis=avg_cost,
                 market_value=round(a["market_value"], 4),
-                unrealized_pnl=round(a["unrealized_pnl"], 2),
+                unrealized_pnl=pnl_dollar,
                 unrealized_pnl_pct=pnl_pct,
                 description=a["description"],
                 option_type=a["option_type"], strike_price=a["strike_price"],
