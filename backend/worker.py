@@ -199,7 +199,12 @@ def _sync_user_positions(user: AppUser, db):
             row = _parse_position_row(raw, acct_id, acct_name)
             if not row:
                 continue
-            key = (row["ticker"], row["asset_type"])
+            # Options need strike+expiry+type in key so spread legs aren't merged
+            if row["asset_type"] == "option":
+                key = (row["ticker"], row["asset_type"],
+                       row.get("strike_price"), row.get("expiry_date"), row.get("option_type"))
+            else:
+                key = (row["ticker"], row["asset_type"])
             if key not in agg:
                 agg[key] = dict(row, units=0.0, cost_basis_total=0.0,
                                 market_value=0.0, unrealized_pnl=0.0)

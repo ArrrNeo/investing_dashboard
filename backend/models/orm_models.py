@@ -152,7 +152,7 @@ class PositionCache(Base):
     days_to_expiry: Mapped[int | None] = mapped_column(Integer, nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
-    __table_args__ = (UniqueConstraint("user_id", "account_id", "ticker", "asset_type"),)
+    __table_args__ = (UniqueConstraint("user_id", "account_id", "ticker", "asset_type", "strike_price", "expiry_date"),)
 
 
 class TickerMarketData(Base):

@@ -120,7 +120,11 @@ def _cold_start_fetch(user: AppUser, db: Session, account_id: str | None = None)
             pos = _parse_position(raw, acct_id, acct_name)
             if not pos:
                 continue
-            key = (pos.ticker, pos.asset_type)
+            # Options: each leg (strike/expiry/type) is its own row — don't merge spread legs
+            if pos.asset_type == "option":
+                key = (pos.ticker, pos.asset_type, pos.strike_price, pos.expiry_date, pos.option_type)
+            else:
+                key = (pos.ticker, pos.asset_type)
             if key not in agg:
                 agg[key] = {
                     "ticker": pos.ticker, "asset_type": pos.asset_type,
