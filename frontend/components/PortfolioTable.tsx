@@ -97,6 +97,7 @@ function TypeBadge({ type }: { type: string }) {
     stock: "bg-blue-900/60 text-blue-300",
     etf: "bg-purple-900/60 text-purple-300",
     option: "bg-amber-900/60 text-amber-300",
+    spread: "bg-violet-900/60 text-violet-300",
     crypto: "bg-orange-900/60 text-orange-300",
     adr: "bg-teal-900/60 text-teal-300",
     other: "bg-gray-800 text-gray-400",
@@ -326,10 +327,146 @@ function PositionRow({
   );
 }
 
+// ── Spread grouping ───────────────────────────────────────────────────────────
+
+type DisplayItem =
+  | { kind: "position"; pos: Position }
+  | { kind: "spread_header"; legs: Position[]; spreadKey: string; expanded: boolean }
+  | { kind: "spread_leg"; pos: Position; spreadKey: string };
+
+// Group options sharing (ticker, account_id, expiry_date) with 2+ legs into spreads.
+// Returns a flat list of DisplayItems preserving original sort order of non-spread rows.
+function buildDisplayList(
+  sorted: Position[],
+  expandedSpreads: Set<string>,
+): DisplayItem[] {
+  // Find option groups that qualify as spreads
+  const optionGroups = new Map<string, Position[]>();
+  for (const pos of sorted) {
+    if (pos.asset_type !== "option" || !pos.expiry_date) continue;
+    const key = `${pos.ticker}__${pos.account_id}__${pos.expiry_date}`;
+    if (!optionGroups.has(key)) optionGroups.set(key, []);
+    optionGroups.get(key)!.push(pos);
+  }
+  const spreadKeys = new Set(
+    [...optionGroups.entries()].filter(([, legs]) => legs.length >= 2).map(([k]) => k)
+  );
+
+  const result: DisplayItem[] = [];
+  const emittedSpreads = new Set<string>();
+
+  for (const pos of sorted) {
+    if (pos.asset_type !== "option" || !pos.expiry_date) {
+      result.push({ kind: "position", pos });
+      continue;
+    }
+    const key = `${pos.ticker}__${pos.account_id}__${pos.expiry_date}`;
+    if (!spreadKeys.has(key)) {
+      result.push({ kind: "position", pos });
+      continue;
+    }
+    if (!emittedSpreads.has(key)) {
+      emittedSpreads.add(key);
+      const legs = optionGroups.get(key)!;
+      const expanded = expandedSpreads.has(key);
+      result.push({ kind: "spread_header", legs, spreadKey: key, expanded });
+      if (expanded) {
+        for (const leg of legs) result.push({ kind: "spread_leg", pos: leg, spreadKey: key });
+      }
+    }
+  }
+  return result;
+}
+
+function spreadLabel(legs: Position[]): string {
+  const sorted = [...legs].sort((a, b) => (a.strike_price ?? 0) - (b.strike_price ?? 0));
+  const parts = sorted.map(l => `${l.option_type} $${l.strike_price}`);
+  const expiry = legs[0].expiry_date?.slice(0, 10) ?? "";
+  const dte = legs[0].days_to_expiry;
+  return `${parts.join(" / ")}  ${expiry}${dte != null ? ` (${dte}d)` : ""}`;
+}
+
+function SpreadRow({
+  legs, spreadKey, expanded, onToggle, col,
+}: {
+  legs: Position[];
+  spreadKey: string;
+  expanded: boolean;
+  onToggle: (key: string) => void;
+  col: (k: ColKey) => boolean;
+}) {
+  const totalValue  = legs.reduce((s, l) => s + l.market_value, 0);
+  const totalPnl    = legs.reduce((s, l) => s + l.unrealized_pnl, 0);
+  const totalCost   = totalValue - totalPnl;
+  const pnlPct      = totalCost !== 0 ? totalPnl / Math.abs(totalCost) * 100 : 0;
+  const dayDollar   = legs.reduce((s, l) =>
+    s + ((l.day_change_pct != null && l.prev_close != null)
+      ? (l.price - l.prev_close) * l.units : 0), 0);
+  const dayPct      = legs.reduce((s, l) => s + (l.day_change_pct ?? 0), 0) / legs.length;
+  const ticker      = legs[0].ticker;
+
+  return (
+    <tr
+      className="cursor-pointer hover:bg-gray-900/50 transition-colors bg-gray-900/20"
+      onClick={() => onToggle(spreadKey)}
+    >
+      <td className="px-3 py-2">
+        <div className="flex items-center gap-1.5 font-medium">
+          <span className="text-gray-400 text-xs">{expanded ? "▼" : "▶"}</span>
+          <Link
+            href={`/charts/${ticker}`}
+            className="hover:text-indigo-400 transition-colors"
+            onClick={e => e.stopPropagation()}
+          >
+            {ticker}
+          </Link>
+        </div>
+        <div className="max-w-[200px] truncate text-xs text-gray-400">{spreadLabel(legs)}</div>
+      </td>
+      {col("asset_type")   && <td className="px-3 py-2"><TypeBadge type="spread" /></td>}
+      {col("account_name") && <td className="px-3 py-2 text-xs text-gray-400">{legs[0].account_name}</td>}
+      {col("units")        && <td className="px-3 py-2 tabular-nums text-gray-500">—</td>}
+      {col("price")        && <td className="px-3 py-2 tabular-nums text-gray-500">—</td>}
+      {col("day_change_pct") && (
+        <td className="px-3 py-2">
+          <div className={dayDollar >= 0 ? "text-emerald-400" : "text-red-400"}>
+            <div className="tabular-nums">{usd(dayDollar)}</div>
+            <div className="text-xs opacity-70">{pct(dayPct)}</div>
+          </div>
+        </td>
+      )}
+      {col("average_purchase_price") && <td className="px-3 py-2 tabular-nums text-gray-500">—</td>}
+      {col("market_value") && <td className="px-3 py-2 tabular-nums font-medium">{usd(totalValue)}</td>}
+      {col("unrealized_pnl") && (
+        <td className="px-3 py-2">
+          <div className={totalPnl >= 0 ? "text-emerald-400" : "text-red-400"}>
+            <div className="tabular-nums">{usd(totalPnl)}</div>
+            <div className="text-xs opacity-70">{pct(pnlPct)}</div>
+          </div>
+        </td>
+      )}
+      {col("rsi")              && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("week_52")          && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("sector")           && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("one_week_change")  && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("one_month_change") && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("one_year_change")  && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("pe_ratio")         && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("ps_ratio")         && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("revenue_growth")   && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("last_n_buys")      && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("last_n_sells")     && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("group_name")       && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("note")             && <td className="px-3 py-2 text-gray-500">—</td>}
+    </tr>
+  );
+}
+
 // ── Grouped rows renderer ─────────────────────────────────────────────────────
 
 function GroupedRows({
   sorted, groups, totalValue, collapsed, onToggle, col, invalidate, tradeStats, tradeN = 5,
+  expandedSpreads, onToggleSpread,
 }: {
   sorted: Position[];
   groups: Group[];
@@ -340,6 +477,8 @@ function GroupedRows({
   invalidate: () => void;
   tradeStats?: Record<string, TickerTradeStats>;
   tradeN?: number;
+  expandedSpreads: Set<string>;
+  onToggleSpread: (key: string) => void;
 }) {
   // Build map: group_id → positions (preserves sorted order)
   const buckets = new Map<string, Position[]>();
@@ -449,13 +588,15 @@ function GroupedRows({
     );
 
     if (!isCollapsed) {
-      groupPositions.forEach((pos, i) => {
-        rows.push(
-          <PositionRow
-            key={`${groupId}-${pos.ticker}-${pos.account_id}-${i}`}
-            pos={pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN}
-          />
-        );
+      const groupDisplay = buildDisplayList(groupPositions, expandedSpreads);
+      groupDisplay.forEach((item, i) => {
+        if (item.kind === "spread_header") {
+          rows.push(<SpreadRow key={item.spreadKey} legs={item.legs} spreadKey={item.spreadKey} expanded={item.expanded} onToggle={onToggleSpread} col={col} />);
+        } else if (item.kind === "spread_leg") {
+          rows.push(<PositionRow key={`leg-${item.pos.ticker}-${item.pos.strike_price}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} />);
+        } else {
+          rows.push(<PositionRow key={`${groupId}-${item.pos.ticker}-${item.pos.account_id}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} />);
+        }
       });
     }
   }
@@ -519,13 +660,15 @@ function GroupedRows({
     );
 
     if (!isCollapsed) {
-      ungrouped.forEach((pos, i) => {
-        rows.push(
-          <PositionRow
-            key={`ungrouped-${pos.ticker}-${pos.account_id}-${i}`}
-            pos={pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN}
-          />
-        );
+      const ugDisplay = buildDisplayList(ungrouped, expandedSpreads);
+      ugDisplay.forEach((item, i) => {
+        if (item.kind === "spread_header") {
+          rows.push(<SpreadRow key={item.spreadKey} legs={item.legs} spreadKey={item.spreadKey} expanded={item.expanded} onToggle={onToggleSpread} col={col} />);
+        } else if (item.kind === "spread_leg") {
+          rows.push(<PositionRow key={`leg-${item.pos.ticker}-${item.pos.strike_price}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} />);
+        } else {
+          rows.push(<PositionRow key={`ungrouped-${item.pos.ticker}-${item.pos.account_id}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} />);
+        }
       });
     }
   }
@@ -553,6 +696,7 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     try { return new Set(JSON.parse(localStorage.getItem("portfolio_collapsed") || "[]")); } catch { return new Set(); }
   });
+  const [expandedSpreads, setExpandedSpreads] = useState<Set<string>>(new Set());
   const [visibleCols, setVisibleCols]     = useState<Set<ColKey>>(() => {
     try {
       const saved = localStorage.getItem("portfolio_cols");
@@ -610,6 +754,16 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
     const cmp = av < bv ? -1 : av > bv ? 1 : 0;
     return sortDir === "asc" ? cmp : -cmp;
   });
+
+  function toggleSpread(key: string) {
+    setExpandedSpreads(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }
+
+  const displayList = buildDisplayList(sorted, expandedSpreads);
 
   const totalValue = positions.reduce((s, p) => s + p.market_value, 0);
   const totalPnl   = positions.reduce((s, p) => s + p.unrealized_pnl, 0);
@@ -722,12 +876,20 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
                   invalidate={invalidate}
                   tradeStats={tradeStats}
                   tradeN={tradeN}
+                  expandedSpreads={expandedSpreads}
+                  onToggleSpread={toggleSpread}
                 />
               : <>
-                  {sorted.map((pos, i) => (
-                    <PositionRow key={`${pos.ticker}-${pos.account_id}-${i}`} pos={pos} col={col} groups={groups} invalidate={invalidate} indent={false} tradeStats={tradeStats} tradeN={tradeN} />
-                  ))}
-                  {sorted.length === 0 && (
+                  {displayList.map((item, i) => {
+                    if (item.kind === "spread_header") {
+                      return <SpreadRow key={item.spreadKey} legs={item.legs} spreadKey={item.spreadKey} expanded={item.expanded} onToggle={toggleSpread} col={col} />;
+                    }
+                    if (item.kind === "spread_leg") {
+                      return <PositionRow key={`leg-${item.pos.ticker}-${item.pos.strike_price}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} />;
+                    }
+                    return <PositionRow key={`${item.pos.ticker}-${item.pos.account_id}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent={false} tradeStats={tradeStats} tradeN={tradeN} />;
+                  })}
+                  {displayList.length === 0 && (
                     <tr><td colSpan={20} className="px-3 py-10 text-center text-gray-500">No positions found</td></tr>
                   )}
                 </>
