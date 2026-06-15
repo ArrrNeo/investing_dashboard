@@ -396,14 +396,25 @@ function SpreadRow({
   col: (k: ColKey) => boolean;
 }) {
   const totalValue  = legs.reduce((s, l) => s + l.market_value, 0);
-  const totalPnl    = legs.reduce((s, l) => s + l.unrealized_pnl, 0);
-  const totalCost   = totalValue - totalPnl;
-  const pnlPct      = totalCost !== 0 ? totalPnl / Math.abs(totalCost) * 100 : 0;
-  const dayDollar   = legs.reduce((s, l) =>
-    s + ((l.day_change_pct != null && l.prev_close != null)
-      ? (l.price - l.prev_close) * l.units : 0), 0);
-  const dayPct      = legs.reduce((s, l) => s + (l.day_change_pct ?? 0), 0) / legs.length;
-  const ticker      = legs[0].ticker;
+
+  // P&L: only meaningful if at least one leg has a known cost basis
+  const hasCostBasis = legs.some(l => l.average_purchase_price && l.average_purchase_price > 0);
+  const totalPnl    = hasCostBasis ? legs.reduce((s, l) => s + l.unrealized_pnl, 0) : null;
+  const totalCost   = totalPnl != null ? totalValue - totalPnl : null;
+  const pnlPct      = (totalPnl != null && totalCost && totalCost !== 0)
+    ? totalPnl / Math.abs(totalCost) * 100 : null;
+
+  // Day change: only meaningful if at least one leg has prev_close
+  const legsWithPrevClose = legs.filter(l => l.prev_close != null && l.prev_close > 0);
+  const dayDollar = legsWithPrevClose.length > 0
+    ? legsWithPrevClose.reduce((s, l) => s + (l.price - l.prev_close!) * l.units, 0)
+    : null;
+  const dayPctLegs = legs.filter(l => l.day_change_pct != null);
+  const dayPct = dayPctLegs.length > 0
+    ? dayPctLegs.reduce((s, l) => s + l.day_change_pct!, 0) / dayPctLegs.length
+    : null;
+
+  const ticker = legs[0].ticker;
 
   return (
     <tr
@@ -429,20 +440,24 @@ function SpreadRow({
       {col("price")        && <td className="px-3 py-2 tabular-nums text-gray-500">—</td>}
       {col("day_change_pct") && (
         <td className="px-3 py-2">
-          <div className={dayDollar >= 0 ? "text-emerald-400" : "text-red-400"}>
-            <div className="tabular-nums">{usd(dayDollar)}</div>
-            <div className="text-xs opacity-70">{pct(dayPct)}</div>
-          </div>
+          {dayDollar != null
+            ? <div className={dayDollar >= 0 ? "text-emerald-400" : "text-red-400"}>
+                <div className="tabular-nums">{usd(dayDollar)}</div>
+                <div className="text-xs opacity-70">{pct(dayPct)}</div>
+              </div>
+            : <span className="text-gray-600">—</span>}
         </td>
       )}
       {col("average_purchase_price") && <td className="px-3 py-2 tabular-nums text-gray-500">—</td>}
       {col("market_value") && <td className="px-3 py-2 tabular-nums font-medium">{usd(totalValue)}</td>}
       {col("unrealized_pnl") && (
         <td className="px-3 py-2">
-          <div className={totalPnl >= 0 ? "text-emerald-400" : "text-red-400"}>
-            <div className="tabular-nums">{usd(totalPnl)}</div>
-            <div className="text-xs opacity-70">{pct(pnlPct)}</div>
-          </div>
+          {totalPnl != null
+            ? <div className={totalPnl >= 0 ? "text-emerald-400" : "text-red-400"}>
+                <div className="tabular-nums">{usd(totalPnl)}</div>
+                <div className="text-xs opacity-70">{pct(pnlPct)}</div>
+              </div>
+            : <span className="text-gray-600">—</span>}
         </td>
       )}
       {col("rsi")              && <td className="px-3 py-2 text-gray-500">—</td>}
