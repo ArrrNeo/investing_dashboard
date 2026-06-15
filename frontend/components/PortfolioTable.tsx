@@ -51,6 +51,19 @@ function ChgCell({ value }: { value: number | null }) {
   return <span className={`tabular-nums ${value >= 0 ? "text-emerald-400" : "text-red-400"}`}>{pct(value)}</span>;
 }
 
+function DayChgCell({ pos }: { pos: Position }) {
+  const { day_change_pct, price, prev_close, units } = pos;
+  if (day_change_pct == null || prev_close == null) return <span className="text-gray-600">—</span>;
+  const dayDollar = (price - prev_close) * units;
+  const color = day_change_pct >= 0 ? "text-emerald-400" : "text-red-400";
+  return (
+    <div className={color}>
+      <div className="tabular-nums">{usd(dayDollar)}</div>
+      <div className="text-xs opacity-70">{pct(day_change_pct)}</div>
+    </div>
+  );
+}
+
 function RsiCell({ value }: { value: number | null }) {
   if (value == null) return <span className="text-gray-600">—</span>;
   const color =
@@ -200,7 +213,7 @@ const ALL_COLUMNS = [
   { key: "account_name", label: "Account",     default: false, always: false as const },
   { key: "units",        label: "Units",       default: true,  always: false as const },
   { key: "price",        label: "Price",       default: true,  always: false as const },
-  { key: "day_change_pct", label: "Day %",     default: true,  always: false as const },
+  { key: "day_change_pct", label: "Day Change", default: true,  always: false as const },
   { key: "average_purchase_price", label: "Avg Cost", default: true, always: false as const },
   { key: "market_value", label: "Value",       default: true,  always: false as const },
   { key: "unrealized_pnl", label: "P&L",       default: true,  always: true  as const },
@@ -254,7 +267,7 @@ function PositionRow({
       {col("account_name") && <td className="px-3 py-2 text-xs text-gray-400">{pos.account_name}</td>}
       {col("units")        && <td className="px-3 py-2 tabular-nums">{units(pos.units)}</td>}
       {col("price")        && <td className="px-3 py-2 tabular-nums">{usd(pos.price)}</td>}
-      {col("day_change_pct") && <td className="px-3 py-2"><ChgCell value={pos.day_change_pct} /></td>}
+      {col("day_change_pct") && <td className="px-3 py-2"><DayChgCell pos={pos} /></td>}
       {col("average_purchase_price") && (
         <td className="px-3 py-2 tabular-nums">{pos.average_purchase_price ? usd(pos.average_purchase_price) : "—"}</td>
       )}
@@ -678,7 +691,7 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
               {col("account_name") && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Account</th>}
               {col("units")        && <Th label="Units" k="units" />}
               {col("price")        && <Th label="Price" k="price" />}
-              {col("day_change_pct") && <Th label="Day %" k="day_change_pct" />}
+              {col("day_change_pct") && <Th label="Day Change" k="day_change_pct" />}
               {col("average_purchase_price") && <Th label="Avg Cost" k="average_purchase_price" />}
               {col("market_value") && <Th label="Value" k="market_value" />}
               {col("unrealized_pnl") && <Th label="P&L" k="unrealized_pnl" />}
