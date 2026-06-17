@@ -1,5 +1,5 @@
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, BackgroundTasks
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from models.database import get_db
@@ -50,7 +50,6 @@ def _bars_to_response(bars: list[dict], days: int) -> list[HistoricalBar]:
 def get_price_history(
     ticker: str,
     days: int = 365,
-    background_tasks: BackgroundTasks = None,
     current_user: AppUser = Depends(get_current_user),
 ):
     """Return OHLCV + rolling RSI-14 bars for a ticker.
@@ -65,10 +64,7 @@ def get_price_history(
     bars = polygon._cache.get(f"aggs_{t}", 4 * 3600)  # read cache directly
 
     if bars is None:
-        # Not cached yet — trigger background fetch, return empty
-        if background_tasks:
-            background_tasks.add_task(_fetch_aggs_bg, t, fetch_days)
-        return []
+        bars = polygon.get_aggs(t, days=fetch_days) or []
 
     return _bars_to_response(bars, days)
 
@@ -104,9 +100,3 @@ def get_position_history(
     ]
 
 
-def _fetch_aggs_bg(ticker: str, days: int) -> None:
-    """Background task: fetch and cache aggregates for a ticker."""
-    try:
-        polygon.get_aggs(ticker, days=days)
-    except Exception as e:
-        print(f"[historical] bg agg fetch failed {ticker}: {e}")
