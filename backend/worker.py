@@ -30,6 +30,7 @@ from models.database import SessionLocal
 from models.orm_models import (
     AppUser, PositionCache, TickerMarketData, TickerDetails,
     TickerFundamentals, WorkerJob, HistoricalSnapshot, AccountActivity,
+    ValuationHistory,
 )
 from services.snaptrade_service import snaptrade
 from services.polygon_service import polygon
@@ -446,6 +447,101 @@ def _refresh_fundamentals(ticker: str, db):
 
 
 # ---------------------------------------------------------------------------
+# Job: Valuation history (P/E and P/S time series)
+# ---------------------------------------------------------------------------
+
+def job_valuation_history():
+    log.info("valuation_history: starting")
+    db = SessionLocal()
+    try:
+        tickers = [t for t in _held_tickers(db) if not t.startswith("$")]
+        log.info(f"valuation_history: {len(tickers)} tickers")
+        for ticker in sorted(tickers):
+            try:
+                _refresh_valuation_history(ticker, db)
+            except Exception as e:
+                log.error(f"valuation_history: {ticker} failed: {e}")
+    finally:
+        db.close()
+    log.info("valuation_history: done")
+
+
+def _refresh_valuation_history(ticker: str, db):
+    """Reconstruct daily P/E and P/S for up to 2 years by joining quarterly
+    SimFin financials with Polygon daily price bars.
+
+    Strategy: use current shares outstanding from Polygon details (stable enough
+    for valuation bands; shares don't change dramatically quarter to quarter).
+    P/E = price / (ttm_net_income / shares); P/S = price / (ttm_revenue / shares).
+    """
+    hist = simfin.get_quarterly_history(ticker)
+    if not hist or not hist.get("quarters"):
+        log.info(f"valuation_history: {ticker} no quarterly data")
+        return
+
+    quarters = hist["quarters"]  # sorted oldest→newest, each has end_date/ttm_revenue/ttm_ni
+
+    # Get shares outstanding from Polygon details (current, used for all historical dates)
+    details = polygon.get_details(ticker) or {}
+    shares = details.get("weighted_shares_outstanding") or details.get("share_class_shares_outstanding")
+    if not shares or shares <= 0:
+        log.info(f"valuation_history: {ticker} no shares outstanding")
+        return
+
+    # Fetch 2 years of daily bars from Polygon
+    bars = polygon.get_aggs(ticker, days=730) or []
+    if not bars:
+        log.info(f"valuation_history: {ticker} no price bars")
+        return
+
+    # For each bar, use the most recent quarter whose report_date <= bar date
+    # (financials are only known after the quarter ends / published)
+    def _quarter_as_of(bar_date: str):
+        candidates = [q for q in quarters if q["end_date"] <= bar_date]
+        return candidates[-1] if candidates else None
+
+    rows_upserted = 0
+    for bar in bars:
+        ts_ms = bar.get("t", 0)
+        bar_date = datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+        price = bar.get("c")
+        if not price:
+            continue
+
+        q = _quarter_as_of(bar_date)
+        if not q:
+            continue
+
+        ttm_ni  = q.get("ttm_ni")
+        ttm_rev = q.get("ttm_revenue")
+
+        pe: float | None = None
+        ps: float | None = None
+
+        if ttm_ni and ttm_ni > 0:
+            eps = ttm_ni / shares
+            pe = round(price / eps, 2) if eps > 0 else None
+        if ttm_rev and ttm_rev > 0:
+            rps = ttm_rev / shares
+            ps = round(price / rps, 2) if rps > 0 else None
+
+        existing = db.query(ValuationHistory).filter(
+            ValuationHistory.ticker == ticker,
+            ValuationHistory.date == bar_date,
+        ).first()
+        if existing:
+            existing.price = price
+            existing.pe    = pe
+            existing.ps    = ps
+        else:
+            db.add(ValuationHistory(ticker=ticker, date=bar_date, price=price, pe=pe, ps=ps))
+        rows_upserted += 1
+
+    db.commit()
+    log.info(f"valuation_history: {ticker} upserted {rows_upserted} rows")
+
+
+# ---------------------------------------------------------------------------
 # Job: Activities (incremental sync)
 # ---------------------------------------------------------------------------
 
@@ -608,6 +704,7 @@ def main():
     job_market_data()
     job_fundamentals()
     job_activities()
+    job_valuation_history()
     log.info("initial cycle complete")
 
     scheduler = BlockingScheduler(timezone="UTC")
@@ -646,6 +743,15 @@ def main():
         job_activities,
         trigger=IntervalTrigger(minutes=60),
         id="activities",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    # Valuation history: daily 17:30 ET (after fundamentals job)
+    scheduler.add_job(
+        job_valuation_history,
+        trigger=CronTrigger(hour=17, minute=30, timezone="America/New_York"),
+        id="valuation_history",
         max_instances=1,
         coalesce=True,
     )

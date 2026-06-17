@@ -5,7 +5,7 @@ import {
   Area, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ReferenceLine, Legend,
 } from "recharts";
-import type { HistoricalBar, PositionSnapshot } from "@/lib/types";
+import type { HistoricalBar, PositionSnapshot, ValuationBar } from "@/lib/types";
 
 // ── Tooltip ──────────────────────────────────────────────────────────────────
 
@@ -169,6 +169,130 @@ export function PnlChart({ data }: PnlChartProps) {
         />
       </AreaChart>
     </ResponsiveContainer>
+  );
+}
+
+// ── Valuation chart (P/E and P/S history) ────────────────────────────────────
+
+interface ValuationChartProps { data: ValuationBar[] }
+
+function ValuationTooltip({ active, payload, label }: any) {
+  if (!active || !payload?.length) return null;
+  const pe = payload.find((p: any) => p.dataKey === "pe")?.value as number | null;
+  const ps = payload.find((p: any) => p.dataKey === "ps")?.value as number | null;
+  return (
+    <div className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs shadow-xl">
+      <p className="mb-1 font-medium text-gray-200">{label}</p>
+      {pe != null && <p>P/E <span className="font-semibold text-indigo-400">{pe.toFixed(1)}x</span></p>}
+      {ps != null && <p>P/S <span className="font-semibold text-emerald-400">{ps.toFixed(1)}x</span></p>}
+    </div>
+  );
+}
+
+function stat(vals: number[]) {
+  if (!vals.length) return null;
+  return {
+    min: Math.min(...vals),
+    max: Math.max(...vals),
+    avg: vals.reduce((a, b) => a + b, 0) / vals.length,
+    current: vals[vals.length - 1],
+    pct: Math.round(((vals[vals.length - 1] - Math.min(...vals)) / (Math.max(...vals) - Math.min(...vals))) * 100),
+  };
+}
+
+export function ValuationChart({ data }: ValuationChartProps) {
+  if (!data.length) return <Empty text="Valuation history loading…" />;
+
+  const peVals = data.map(d => d.pe).filter((v): v is number => v != null);
+  const psVals = data.map(d => d.ps).filter((v): v is number => v != null);
+  const peStat = stat(peVals);
+  const psStat = stat(psVals);
+
+  const tickInterval = Math.max(1, Math.floor(data.length / 8));
+  const hasPe = peVals.length > 0;
+  const hasPs = psVals.length > 0;
+
+  const allVals = [...(hasPe ? peVals : []), ...(hasPs ? psVals : [])];
+  const domainMin = Math.max(0, Math.min(...allVals) * 0.9);
+  const domainMax = Math.max(...allVals) * 1.1;
+
+  return (
+    <div className="space-y-4">
+      {/* Stats row */}
+      <div className="flex flex-wrap gap-6">
+        {peStat && (
+          <div>
+            <p className="text-xs font-medium text-gray-400 mb-1">P/E ratio</p>
+            <div className="flex items-baseline gap-3 text-sm">
+              <span className="font-semibold text-indigo-400">{peStat.current.toFixed(1)}x <span className="text-xs text-gray-500">now</span></span>
+              <span className="text-gray-500">{peStat.avg.toFixed(1)}x avg</span>
+              <span className="text-gray-500">{peStat.min.toFixed(1)}–{peStat.max.toFixed(1)}x range</span>
+            </div>
+            <div className="mt-1 h-1.5 w-48 rounded-full bg-gray-700">
+              <div className="h-1.5 rounded-full bg-indigo-500" style={{ width: `${peStat.pct}%` }} />
+            </div>
+            <p className="mt-0.5 text-[10px] text-gray-500">{peStat.pct}th percentile of 2yr range</p>
+          </div>
+        )}
+        {psStat && (
+          <div>
+            <p className="text-xs font-medium text-gray-400 mb-1">P/S ratio</p>
+            <div className="flex items-baseline gap-3 text-sm">
+              <span className="font-semibold text-emerald-400">{psStat.current.toFixed(1)}x <span className="text-xs text-gray-500">now</span></span>
+              <span className="text-gray-500">{psStat.avg.toFixed(1)}x avg</span>
+              <span className="text-gray-500">{psStat.min.toFixed(1)}–{psStat.max.toFixed(1)}x range</span>
+            </div>
+            <div className="mt-1 h-1.5 w-48 rounded-full bg-gray-700">
+              <div className="h-1.5 rounded-full bg-emerald-500" style={{ width: `${psStat.pct}%` }} />
+            </div>
+            <p className="mt-0.5 text-[10px] text-gray-500">{psStat.pct}th percentile of 2yr range</p>
+          </div>
+        )}
+        {!hasPe && !hasPs && (
+          <p className="text-sm text-gray-500">No valuation data available (negative earnings or missing financials)</p>
+        )}
+      </div>
+
+      {/* Chart */}
+      {(hasPe || hasPs) && (
+        <ResponsiveContainer width="100%" height={160}>
+          <LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
+            <XAxis
+              dataKey="date" tickFormatter={shortDate}
+              interval={tickInterval} tick={{ fontSize: 10, fill: "#6b7280" }}
+              axisLine={false} tickLine={false}
+            />
+            <YAxis
+              domain={[domainMin, domainMax]}
+              tickFormatter={v => `${v.toFixed(0)}x`}
+              tick={{ fontSize: 10, fill: "#6b7280" }} width={40}
+              axisLine={false} tickLine={false}
+            />
+            <Tooltip content={<ValuationTooltip />} />
+            {hasPe && (
+              <Line type="monotone" dataKey="pe" stroke="#6366f1" strokeWidth={1.5}
+                dot={false} connectNulls name="P/E" />
+            )}
+            {hasPs && (
+              <Line type="monotone" dataKey="ps" stroke="#10b981" strokeWidth={1.5}
+                dot={false} connectNulls name="P/S" />
+            )}
+            {hasPe && peStat && (
+              <ReferenceLine y={peStat.avg} stroke="#6366f1" strokeDasharray="4 2" strokeOpacity={0.4} />
+            )}
+            {hasPs && psStat && (
+              <ReferenceLine y={psStat.avg} stroke="#10b981" strokeDasharray="4 2" strokeOpacity={0.4} />
+            )}
+          </LineChart>
+        </ResponsiveContainer>
+      )}
+      <div className="flex gap-4 px-1 text-[10px] text-gray-500">
+        {hasPe && <span className="flex items-center gap-1"><span className="inline-block h-px w-4 bg-indigo-500" />P/E</span>}
+        {hasPs && <span className="flex items-center gap-1"><span className="inline-block h-px w-4 bg-emerald-500" />P/S</span>}
+        <span className="text-gray-600">— dashed lines = 2yr average</span>
+      </div>
+    </div>
   );
 }
 

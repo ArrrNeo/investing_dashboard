@@ -124,6 +124,13 @@ export interface PositionSnapshot {
   close: number | null;
 }
 
+export interface ValuationBar {
+  date: string;
+  price: number | null;
+  pe: number | null;
+  ps: number | null;
+}
+
 export interface Group {
   id: string;
   name: string;

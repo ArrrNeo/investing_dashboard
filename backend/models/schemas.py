@@ -200,6 +200,12 @@ class PositionSnapshot(BaseModel):
     unrealized_pnl: float
     close: Optional[float] = None
 
+class ValuationBar(BaseModel):
+    date: str
+    price: Optional[float] = None
+    pe: Optional[float] = None
+    ps: Optional[float] = None
+
 # --- Trade Stats ---
 
 class TradeSide(BaseModel):

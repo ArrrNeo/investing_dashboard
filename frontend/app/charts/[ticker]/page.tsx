@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Nav } from "@/components/Nav";
-import { PriceChart, PnlChart } from "@/components/Charts";
+import { PriceChart, PnlChart, ValuationChart } from "@/components/Charts";
 import { api } from "@/lib/api";
 
 const TIMEFRAMES = [
@@ -35,6 +35,12 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
   const { data: snapshots = [] } = useQuery({
     queryKey: ["historical-position", ticker],
     queryFn: () => api.historical.position(ticker, 365),
+    staleTime: 60 * 60_000,
+  });
+
+  const { data: valuation = [] } = useQuery({
+    queryKey: ["historical-valuation", ticker],
+    queryFn: () => api.historical.valuation(ticker, 730),
     staleTime: 60 * 60_000,
   });
 
@@ -130,6 +136,15 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
           ) : (
             <PriceChart data={visibleBars} />
           )}
+        </div>
+
+        {/* Valuation history chart */}
+        <div className="rounded-xl border border-gray-800 bg-gray-900 p-4">
+          <h2 className="mb-4 text-sm font-medium text-gray-300">
+            Valuation History
+            <span className="ml-2 text-xs text-gray-500">P/E and P/S — last 2 years</span>
+          </h2>
+          <ValuationChart data={valuation} />
         </div>
 
         {/* Position P&L chart */}

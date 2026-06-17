@@ -195,6 +195,20 @@ class TickerFundamentals(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class ValuationHistory(Base):
+    """Daily P/E and P/S reconstructed from quarterly financials + Polygon prices."""
+    __tablename__ = "valuation_history"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    ticker: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    date: Mapped[str] = mapped_column(String, nullable=False)   # "2025-01-15"
+    price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pe: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ps: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    __table_args__ = (UniqueConstraint("ticker", "date"),)
+
+
 class WorkerJob(Base):
     """
     Job queue for the background worker.

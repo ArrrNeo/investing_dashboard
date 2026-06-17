@@ -118,6 +118,72 @@ class SimFinService:
             self._cache.set(key, result)
         return result
 
+    def get_quarterly_history(self, ticker: str) -> dict | None:
+        """
+        Returns quarterly financial history for building valuation time series.
+
+        Result shape:
+          {
+            "quarters": [
+              {"end_date": "2024-09-30", "ttm_eps": 2.45, "ttm_revenue": 1.2e11, "shares": 2.4e9},
+              ...
+            ]
+          }
+
+        Each entry covers the quarter ending on `end_date`, with TTM figures
+        (sum of that quarter + prior 3). Caller joins with daily prices to get P/E and P/S.
+        Cached 24h.
+        """
+        key = f"quarterly_history_{ticker}"
+        cached = self._cache.get(key, _TTL)
+        if cached is not None:
+            return cached
+
+        query_ticker = _TICKER_ALIAS.get(ticker, ticker)
+
+        try:
+            # Fetch last 12 quarters so we have enough for 8 TTM points
+            r = self._get(
+                "/companies/statements/compact",
+                {"ticker": query_ticker, "statements": "pl", "period": "q1,q2,q3,q4"},
+            )
+            r.raise_for_status()
+            data = r.json()
+            if not data:
+                return None
+
+            stmts = data[0]["statements"] if data else []
+            pl = next((s for s in stmts if s["statement"] == "PL"), None)
+            if not pl or not pl.get("data"):
+                return None
+
+            cols = pl["columns"]
+            rows = sorted(pl["data"], key=lambda x: x[2])  # sort by report date
+            rev_idx = cols.index("Revenue")
+            ni_idx  = cols.index("Net Income")
+
+            quarters = []
+            for i in range(3, len(rows)):
+                window = rows[i - 3: i + 1]
+                end_date = window[-1][2]
+                rev_vals = [w[rev_idx] for w in window if w[rev_idx] is not None]
+                ni_vals  = [w[ni_idx]  for w in window if w[ni_idx]  is not None]
+                ttm_rev = sum(rev_vals) if len(rev_vals) == 4 else None
+                ttm_ni  = sum(ni_vals)  if len(ni_vals)  == 4 else None
+                quarters.append({
+                    "end_date": end_date,
+                    "ttm_revenue": ttm_rev,
+                    "ttm_ni": ttm_ni,
+                })
+
+            result = {"quarters": quarters}
+            self._cache.set(key, result)
+            return result
+
+        except Exception as e:
+            print(f"[simfin] quarterly_history failed {ticker}: {e}")
+            return None
+
     def is_cached(self, ticker: str) -> bool:
         return self._cache.get(f"fundamentals_{ticker}", _TTL) is not None
 

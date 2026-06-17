@@ -3,8 +3,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from models.database import get_db
-from models.orm_models import AppUser, HistoricalSnapshot
-from models.schemas import HistoricalBar, PositionSnapshot
+from models.orm_models import AppUser, HistoricalSnapshot, ValuationHistory
+from models.schemas import HistoricalBar, PositionSnapshot, ValuationBar
 from services.auth_service import get_current_user
 from services.polygon_service import polygon, PolygonService
 
@@ -99,4 +99,21 @@ def get_position_history(
         for r in rows
     ]
 
+
+@router.get("/{ticker}/valuation", response_model=list[ValuationBar])
+def get_valuation_history(
+    ticker: str,
+    days: int = 730,
+    current_user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return daily P/E and P/S history for the requested period."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    rows = (
+        db.query(ValuationHistory)
+        .filter(ValuationHistory.ticker == ticker.upper(), ValuationHistory.date >= cutoff)
+        .order_by(ValuationHistory.date)
+        .all()
+    )
+    return [ValuationBar(date=r.date, price=r.price, pe=r.pe, ps=r.ps) for r in rows]
 
