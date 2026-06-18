@@ -12,7 +12,7 @@ export interface Account {
 export interface Position {
   ticker: string;
   description: string;
-  asset_type: "stock" | "etf" | "option" | "adr" | "crypto" | "other";
+  asset_type: "stock" | "etf" | "option" | "adr" | "crypto" | "cash" | "other";
   units: number;
   price: number;
   market_value: number;
