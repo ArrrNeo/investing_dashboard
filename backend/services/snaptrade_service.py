@@ -1,3 +1,4 @@
+import urllib3
 from snaptrade_client import SnapTrade
 from config import settings
 
@@ -8,6 +9,20 @@ class SnapTradeService:
             client_id=settings.CLIENT_ID,
             consumer_key=settings.CONSUMER_KEY,
         )
+        # Patch the rest client so requests never hang indefinitely.
+        # The SDK passes timeout=None by default, which urllib3 treats as "no timeout".
+        # We intercept the request method and substitute a real timeout when None is given.
+        _default_timeout = urllib3.Timeout(connect=8, read=12)
+        _no_retry = urllib3.Retry(total=0, raise_on_status=False)
+        rc = self.client.account_information.api_client.rest_client
+        # Disable retries so a single timeout fails fast instead of retrying 3x
+        rc.pool_manager.connection_pool_kw["retries"] = _no_retry
+        _orig_request = rc.request
+
+        def _request_with_timeout(method, url, *args, timeout=None, **kwargs):
+            return _orig_request(method, url, *args, timeout=timeout or _default_timeout, **kwargs)
+
+        rc.request = _request_with_timeout
 
     # --- User management ---
 
@@ -77,10 +92,9 @@ class SnapTradeService:
             account_id=account_id,
         )
         body = resp.body or {}
-        # SDK returns {"results": [...], "data_freshness": ...}
         if isinstance(body, dict):
             return body.get("results", [])
-        return body  # fallback for any future SDK changes
+        return body
 
     # --- Orders ---
 

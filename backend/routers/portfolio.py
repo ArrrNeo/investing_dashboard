@@ -294,18 +294,7 @@ def get_portfolio(
             PositionCache.account_id == account_id,
         ).all()
 
-    try:
-        accounts = snaptrade.get_accounts(
-            current_user.snaptrade_user_id,
-            decrypt_secret(current_user.snaptrade_user_secret),
-        )
-        account_name = next(
-            (a.get("name", account_id) for a in accounts if a["id"] == account_id),
-            account_id,
-        )
-    except Exception:
-        account_name = rows[0].account_name if rows else account_id
-
+    account_name = rows[0].account_name if rows else account_id
     return _build_response(account_id, account_name, rows, current_user.id, db)
 
 

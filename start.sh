@@ -24,14 +24,19 @@ echo "Building frontend ..."
 cd "$ROOT/frontend"
 npm run build > "$ROOT/logs/frontend_build.log" 2>&1 && echo "  build ok" || { echo "  build FAILED — see logs/frontend_build.log"; exit 1; }
 
+# Standalone server needs public/ and .next/static/ copied alongside it
+cp -r "$ROOT/frontend/public" "$ROOT/frontend/.next/standalone/public"
+cp -r "$ROOT/frontend/.next/static" "$ROOT/frontend/.next/standalone/.next/static"
+
 echo "Starting frontend on 0.0.0.0:3000 ..."
-nohup npx next start --port 3000 --hostname 0.0.0.0 \
+# Use standalone server — much lower memory footprint than `next start`
+PORT=3001 HOSTNAME=0.0.0.0 nohup node "$ROOT/frontend/.next/standalone/server.js" \
   > "$ROOT/logs/frontend.log" 2>&1 &
 echo "  frontend pid: $!"
 
 sleep 4
 echo ""
-echo "App:      http://192.168.4.42:3000"
+echo "App:      http://192.168.4.42:3001"
 echo "API docs: http://192.168.4.42:8000/docs  (local only)"
 echo ""
 echo "Logs: fresh_start/logs/backend.log  |  worker.log  |  frontend.log"

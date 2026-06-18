@@ -7,6 +7,7 @@ from models.orm_models import AppUser, HistoricalSnapshot, ValuationHistory
 from models.schemas import HistoricalBar, PositionSnapshot, ValuationBar, GrowthBar
 from services.auth_service import get_current_user
 from services.polygon_service import polygon, PolygonService
+from services.simfin_service import SimFinService
 
 router = APIRouter(prefix="/api/historical", tags=["historical"])
 
@@ -122,53 +123,42 @@ def get_valuation_history(
     ]
 
 
+_simfin = SimFinService()
+
+
 @router.get("/{ticker}/growth", response_model=list[GrowthBar])
 def get_growth_history(
     ticker: str,
     current_user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Return quarterly revenue and earnings growth (YoY %) derived from valuation_history."""
-    rows = (
-        db.query(ValuationHistory)
-        .filter(
-            ValuationHistory.ticker == ticker.upper(),
-            ValuationHistory.ttm_revenue.isnot(None),
-        )
-        .order_by(ValuationHistory.date)
-        .all()
-    )
-    if not rows:
+    """Return quarterly revenue and earnings growth (YoY %) sourced directly from SimFin."""
+    hist = _simfin.get_quarterly_history(ticker.upper())
+    if not hist or not hist.get("quarters"):
         return []
 
-    # Deduplicate to one row per distinct (ttm_revenue, ttm_ni) pair — each unique
-    # combination marks a new quarter's data landing. Keep the first date of each step.
-    quarters: list[ValuationHistory] = []
-    last_rev = None
-    for r in rows:
-        if r.ttm_revenue != last_rev:
-            quarters.append(r)
-            last_rev = r.ttm_revenue
+    quarters = hist["quarters"]  # list of {end_date, ttm_revenue, ttm_ni}
 
     result = []
     for i, q in enumerate(quarters):
-        d = datetime.strptime(q.date, "%Y-%m-%d")
+        d = datetime.strptime(q["end_date"], "%Y-%m-%d")
         quarter_label = f"Q{(d.month - 1) // 3 + 1} {d.year}"
 
-        # YoY: compare to the quarter 4 steps back (same quarter prior year)
         prior = quarters[i - 4] if i >= 4 else None
         rev_growth: float | None = None
         ni_growth: float | None = None
-        if prior and prior.ttm_revenue and prior.ttm_revenue != 0:
-            rev_growth = round((q.ttm_revenue / prior.ttm_revenue - 1) * 100, 1)
-        if prior and prior.ttm_ni and prior.ttm_ni > 0 and q.ttm_ni is not None:
-            ni_growth = round((q.ttm_ni / prior.ttm_ni - 1) * 100, 1)
+        ttm_rev = q.get("ttm_revenue")
+        ttm_ni = q.get("ttm_ni")
+        if prior and prior.get("ttm_revenue") and prior["ttm_revenue"] != 0 and ttm_rev:
+            rev_growth = round((ttm_rev / prior["ttm_revenue"] - 1) * 100, 1)
+        if prior and prior.get("ttm_ni") and prior["ttm_ni"] > 0 and ttm_ni is not None:
+            ni_growth = round((ttm_ni / prior["ttm_ni"] - 1) * 100, 1)
 
         result.append(GrowthBar(
             quarter=quarter_label,
-            end_date=q.date,
-            revenue=round(q.ttm_revenue, 0),
-            ni=round(q.ttm_ni, 0) if q.ttm_ni is not None else 0.0,
+            end_date=q["end_date"],
+            revenue=round(ttm_rev, 0) if ttm_rev else 0.0,
+            ni=round(ttm_ni, 0) if ttm_ni is not None else 0.0,
             revenue_growth=rev_growth,
             ni_growth=ni_growth,
         ))
