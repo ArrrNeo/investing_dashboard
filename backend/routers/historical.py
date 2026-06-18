@@ -129,6 +129,7 @@ _simfin = SimFinService()
 @router.get("/{ticker}/growth", response_model=list[GrowthBar])
 def get_growth_history(
     ticker: str,
+    days: int = 9999,
     current_user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -137,24 +138,23 @@ def get_growth_history(
     if not hist or not hist.get("quarters"):
         return []
 
-    quarters = hist["quarters"]  # list of {end_date, ttm_revenue, ttm_ni}
+    all_quarters = hist["quarters"]  # list of {end_date, ttm_revenue, ttm_ni}
 
-    result = []
-    for i, q in enumerate(quarters):
+    # Compute growth on full history first (needs 4-quarter look-back), then trim by date
+    result_all = []
+    for i, q in enumerate(all_quarters):
         d = datetime.strptime(q["end_date"], "%Y-%m-%d")
         quarter_label = f"Q{(d.month - 1) // 3 + 1} {d.year}"
-
-        prior = quarters[i - 4] if i >= 4 else None
-        rev_growth: float | None = None
-        ni_growth: float | None = None
+        prior = all_quarters[i - 4] if i >= 4 else None
         ttm_rev = q.get("ttm_revenue")
         ttm_ni = q.get("ttm_ni")
+        rev_growth: float | None = None
+        ni_growth: float | None = None
         if prior and prior.get("ttm_revenue") and prior["ttm_revenue"] != 0 and ttm_rev:
             rev_growth = round((ttm_rev / prior["ttm_revenue"] - 1) * 100, 1)
         if prior and prior.get("ttm_ni") and prior["ttm_ni"] > 0 and ttm_ni is not None:
             ni_growth = round((ttm_ni / prior["ttm_ni"] - 1) * 100, 1)
-
-        result.append(GrowthBar(
+        result_all.append(GrowthBar(
             quarter=quarter_label,
             end_date=q["end_date"],
             revenue=round(ttm_rev, 0) if ttm_rev else 0.0,
@@ -163,5 +163,9 @@ def get_growth_history(
             ni_growth=ni_growth,
         ))
 
-    return result
+    if days >= 9999:
+        return result_all
+
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    return [r for r in result_all if r.end_date >= cutoff]
 

@@ -114,7 +114,7 @@ export const api = {
       request<PositionSnapshot[]>(`/api/historical/${ticker}/position?days=${days}`),
     valuation: (ticker: string, days = 730) =>
       request<ValuationBar[]>(`/api/historical/${ticker}/valuation?days=${days}`),
-    growth: (ticker: string) =>
-      request<GrowthBar[]>(`/api/historical/${ticker}/growth`),
+    growth: (ticker: string, days = 9999) =>
+      request<GrowthBar[]>(`/api/historical/${ticker}/growth?days=${days}`),
   },
 };

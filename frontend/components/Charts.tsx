@@ -231,7 +231,7 @@ export function ValuationChart({ data }: ValuationChartProps) {
             <div className="mt-1 h-1.5 w-48 rounded-full bg-gray-700">
               <div className="h-1.5 rounded-full bg-indigo-500" style={{ width: `${peStat.pct}%` }} />
             </div>
-            <p className="mt-0.5 text-[10px] text-gray-500">{peStat.pct}th percentile of 2yr range</p>
+            <p className="mt-0.5 text-[10px] text-gray-500">{peStat.pct}th percentile of shown range</p>
           </div>
         )}
         {psStat && (
@@ -245,7 +245,7 @@ export function ValuationChart({ data }: ValuationChartProps) {
             <div className="mt-1 h-1.5 w-48 rounded-full bg-gray-700">
               <div className="h-1.5 rounded-full bg-emerald-500" style={{ width: `${psStat.pct}%` }} />
             </div>
-            <p className="mt-0.5 text-[10px] text-gray-500">{psStat.pct}th percentile of 2yr range</p>
+            <p className="mt-0.5 text-[10px] text-gray-500">{psStat.pct}th percentile of shown range</p>
           </div>
         )}
         {!hasPe && !hasPs && (
@@ -256,7 +256,7 @@ export function ValuationChart({ data }: ValuationChartProps) {
       {/* Chart */}
       {(hasPe || hasPs) && (
         <ResponsiveContainer width="100%" height={160}>
-          <LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <LineChart syncId="price-rsi" data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
             <XAxis
               dataKey="date" tickFormatter={shortDate}
@@ -382,9 +382,10 @@ export function GrowthChart({ data }: GrowthChartProps) {
       <div>
         <p className="mb-2 text-xs font-medium text-gray-400">TTM Revenue — quarterly (YoY % change)</p>
         <ResponsiveContainer width="100%" height={160}>
-          <BarChart data={withGrowth} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <BarChart syncId="price-rsi" data={withGrowth} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
-            <XAxis dataKey="quarter" tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+            <XAxis dataKey="end_date" tickFormatter={d => withGrowth.find(q => q.end_date === d)?.quarter ?? d}
+              tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />
             <YAxis
               tickFormatter={v => `${v > 0 ? "+" : ""}${v}%`}
               tick={{ fontSize: 10, fill: "#6b7280" }} width={44}
@@ -405,9 +406,10 @@ export function GrowthChart({ data }: GrowthChartProps) {
       <div>
         <p className="mb-2 text-xs font-medium text-gray-400">TTM Net Income — quarterly (YoY % change)</p>
         <ResponsiveContainer width="100%" height={160}>
-          <BarChart data={withGrowth} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <BarChart syncId="price-rsi" data={withGrowth} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
-            <XAxis dataKey="quarter" tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+            <XAxis dataKey="end_date" tickFormatter={d => withGrowth.find(q => q.end_date === d)?.quarter ?? d}
+              tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />
             <YAxis
               tickFormatter={v => `${v > 0 ? "+" : ""}${v}%`}
               tick={{ fontSize: 10, fill: "#6b7280" }} width={44}
@@ -449,6 +451,63 @@ export function GrowthChart({ data }: GrowthChartProps) {
         </div>
       </div>
 
+    </div>
+  );
+}
+
+// ── Absolute revenue / net-income chart ──────────────────────────────────────
+
+function AbsoluteTooltip({ active, payload, label }: any) {
+  if (!active || !payload?.length) return null;
+  const rev = payload.find((p: any) => p.dataKey === "revenue")?.value as number | null;
+  const ni  = payload.find((p: any) => p.dataKey === "ni")?.value as number | null;
+  const fmt = (v: number) => v >= 1e9 ? `$${(v / 1e9).toFixed(1)}B` : `$${(v / 1e6).toFixed(0)}M`;
+  return (
+    <div className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs shadow-xl">
+      <p className="mb-1 font-medium text-gray-200">{label}</p>
+      {rev != null && <p>Revenue <span className="font-semibold text-indigo-400">{fmt(rev)}</span></p>}
+      {ni  != null && <p>Net Income <span className={`font-semibold ${ni >= 0 ? "text-emerald-400" : "text-red-400"}`}>{fmt(ni)}</span></p>}
+    </div>
+  );
+}
+
+export function AbsoluteGrowthChart({ data }: { data: GrowthBar[] }) {
+  if (!data.length) return <Empty text="Revenue data loading…" />;
+
+  const fmt = (v: number) => v >= 1e9 ? `$${(v / 1e9).toFixed(0)}B` : `$${(v / 1e6).toFixed(0)}M`;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <p className="mb-2 text-xs font-medium text-gray-400">TTM Revenue (absolute)</p>
+        <ResponsiveContainer width="100%" height={160}>
+          <BarChart syncId="price-rsi" data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
+            <XAxis dataKey="end_date" tickFormatter={d => data.find(q => q.end_date === d)?.quarter ?? d}
+              tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+            <YAxis tickFormatter={fmt} tick={{ fontSize: 10, fill: "#6b7280" }} width={52} axisLine={false} tickLine={false} />
+            <Tooltip content={<AbsoluteTooltip />} />
+            <Bar dataKey="revenue" radius={[3, 3, 0, 0]} fill="#6366f1" name="Revenue" />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <div>
+        <p className="mb-2 text-xs font-medium text-gray-400">TTM Net Income (absolute)</p>
+        <ResponsiveContainer width="100%" height={160}>
+          <BarChart syncId="price-rsi" data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
+            <XAxis dataKey="end_date" tickFormatter={d => data.find(q => q.end_date === d)?.quarter ?? d}
+              tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+            <YAxis tickFormatter={fmt} tick={{ fontSize: 10, fill: "#6b7280" }} width={52} axisLine={false} tickLine={false} />
+            <Tooltip content={<AbsoluteTooltip />} />
+            <Bar dataKey="ni" radius={[3, 3, 0, 0]} name="Net Income">
+              {data.map((d, i) => (
+                <Cell key={i} fill={d.ni >= 0 ? "#10b981" : "#ef4444"} />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
     </div>
   );
 }

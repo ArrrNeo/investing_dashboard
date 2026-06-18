@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Nav } from "@/components/Nav";
-import { PriceChart, PnlChart, ValuationChart, GrowthChart } from "@/components/Charts";
+import { PriceChart, PnlChart, ValuationChart, GrowthChart, AbsoluteGrowthChart } from "@/components/Charts";
 import { api } from "@/lib/api";
 
 const TIMEFRAMES = [
@@ -14,7 +14,7 @@ const TIMEFRAMES = [
   { label: "3M",  days: 90  },
   { label: "6M",  days: 180 },
   { label: "1Y",  days: 365 },
-  { label: "All", days: 400 },
+  { label: "2Y",  days: 730  },
 ];
 
 export default function ChartPage({ params }: { params: Promise<{ ticker: string }> }) {
@@ -39,20 +39,20 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
   });
 
   const { data: valuation = [] } = useQuery({
-    queryKey: ["historical-valuation", ticker],
-    queryFn: () => api.historical.valuation(ticker, 730),
+    queryKey: ["historical-valuation", ticker, days],
+    queryFn: () => api.historical.valuation(ticker, days),
     staleTime: 60 * 60_000,
   });
 
   const { data: growth = [] } = useQuery({
-    queryKey: ["historical-growth", ticker],
-    queryFn: () => api.historical.growth(ticker),
+    queryKey: ["historical-growth", ticker, days],
+    queryFn: () => api.historical.growth(ticker, days),
     staleTime: 60 * 60_000,
   });
 
   // Subset bars to the requested timeframe (client-side trim)
   const cutoff = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
-  const visibleBars = days >= 400 ? bars : bars.filter(b => b.date >= cutoff);
+  const visibleBars = bars.filter(b => b.date >= cutoff);
 
   const latest   = visibleBars.at(-1);
   const earliest = visibleBars[0];
@@ -148,7 +148,7 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
         <div className="rounded-xl border border-gray-800 bg-gray-900 p-4">
           <h2 className="mb-4 text-sm font-medium text-gray-300">
             Valuation History
-            <span className="ml-2 text-xs text-gray-500">P/E and P/S — last 2 years</span>
+            <span className="ml-2 text-xs text-gray-500">P/E and P/S — {TIMEFRAMES.find(t => t.days === days)?.label ?? "custom"}</span>
           </h2>
           <ValuationChart data={valuation} />
         </div>
@@ -160,6 +160,15 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
             <span className="ml-2 text-xs text-gray-500">quarterly TTM, YoY % change</span>
           </h2>
           <GrowthChart data={growth} />
+        </div>
+
+        {/* Absolute Revenue & Net Income chart */}
+        <div className="rounded-xl border border-gray-800 bg-gray-900 p-4">
+          <h2 className="mb-4 text-sm font-medium text-gray-300">
+            Revenue &amp; Net Income
+            <span className="ml-2 text-xs text-gray-500">quarterly TTM, absolute values</span>
+          </h2>
+          <AbsoluteGrowthChart data={growth} />
         </div>
 
         {/* Position P&L chart */}
