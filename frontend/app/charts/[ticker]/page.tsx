@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Nav } from "@/components/Nav";
-import { PriceChart, PnlChart, ValuationChart } from "@/components/Charts";
+import { PriceChart, PnlChart, ValuationChart, GrowthChart } from "@/components/Charts";
 import { api } from "@/lib/api";
 
 const TIMEFRAMES = [
@@ -41,6 +41,12 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
   const { data: valuation = [] } = useQuery({
     queryKey: ["historical-valuation", ticker],
     queryFn: () => api.historical.valuation(ticker, 730),
+    staleTime: 60 * 60_000,
+  });
+
+  const { data: growth = [] } = useQuery({
+    queryKey: ["historical-growth", ticker],
+    queryFn: () => api.historical.growth(ticker),
     staleTime: 60 * 60_000,
   });
 
@@ -145,6 +151,15 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
             <span className="ml-2 text-xs text-gray-500">P/E and P/S — last 2 years</span>
           </h2>
           <ValuationChart data={valuation} />
+        </div>
+
+        {/* Revenue & Earnings Growth chart */}
+        <div className="rounded-xl border border-gray-800 bg-gray-900 p-4">
+          <h2 className="mb-4 text-sm font-medium text-gray-300">
+            Revenue &amp; Earnings Growth
+            <span className="ml-2 text-xs text-gray-500">quarterly TTM, YoY % change</span>
+          </h2>
+          <GrowthChart data={growth} />
         </div>
 
         {/* Position P&L chart */}

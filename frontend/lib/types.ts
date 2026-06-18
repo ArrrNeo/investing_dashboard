@@ -129,6 +129,17 @@ export interface ValuationBar {
   price: number | null;
   pe: number | null;
   ps: number | null;
+  ttm_revenue: number | null;
+  ttm_ni: number | null;
+}
+
+export interface GrowthBar {
+  quarter: string;
+  end_date: string;
+  revenue: number;
+  ni: number;
+  revenue_growth: number | null;
+  ni_growth: number | null;
 }
 
 export interface Group {

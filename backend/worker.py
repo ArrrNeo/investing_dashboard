@@ -530,11 +530,17 @@ def _refresh_valuation_history(ticker: str, db):
             ValuationHistory.date == bar_date,
         ).first()
         if existing:
-            existing.price = price
-            existing.pe    = pe
-            existing.ps    = ps
+            existing.price       = price
+            existing.pe          = pe
+            existing.ps          = ps
+            existing.ttm_revenue = q.get("ttm_revenue")
+            existing.ttm_ni      = q.get("ttm_ni")
         else:
-            db.add(ValuationHistory(ticker=ticker, date=bar_date, price=price, pe=pe, ps=ps))
+            db.add(ValuationHistory(
+                ticker=ticker, date=bar_date, price=price,
+                pe=pe, ps=ps,
+                ttm_revenue=q.get("ttm_revenue"), ttm_ni=q.get("ttm_ni"),
+            ))
         rows_upserted += 1
 
     db.commit()

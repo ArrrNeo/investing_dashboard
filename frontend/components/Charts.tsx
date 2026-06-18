@@ -1,11 +1,11 @@
 "use client";
 
 import {
-  ResponsiveContainer, ComposedChart, AreaChart, LineChart,
+  ResponsiveContainer, ComposedChart, AreaChart, LineChart, BarChart,
   Area, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
-  ReferenceLine, Legend,
+  ReferenceLine, Cell,
 } from "recharts";
-import type { HistoricalBar, PositionSnapshot, ValuationBar } from "@/lib/types";
+import type { HistoricalBar, PositionSnapshot, ValuationBar, GrowthBar } from "@/lib/types";
 
 // ── Tooltip ──────────────────────────────────────────────────────────────────
 
@@ -292,6 +292,163 @@ export function ValuationChart({ data }: ValuationChartProps) {
         {hasPs && <span className="flex items-center gap-1"><span className="inline-block h-px w-4 bg-emerald-500" />P/S</span>}
         <span className="text-gray-600">— dashed lines = 2yr average</span>
       </div>
+    </div>
+  );
+}
+
+// ── Growth chart (revenue + earnings, quarterly YoY %) ───────────────────────
+
+function fmt(n: number) {
+  if (Math.abs(n) >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
+  if (Math.abs(n) >= 1e6) return `$${(n / 1e6).toFixed(0)}M`;
+  return `$${n.toFixed(0)}`;
+}
+
+function GrowthTooltip({ active, payload, label }: any) {
+  if (!active || !payload?.length) return null;
+  const d = payload[0]?.payload as GrowthBar;
+  return (
+    <div className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs shadow-xl min-w-[160px]">
+      <p className="mb-1 font-medium text-gray-200">{label}</p>
+      <p>Revenue <span className="font-semibold text-white">{fmt(d.revenue)}</span>
+        {d.revenue_growth != null && (
+          <span className={`ml-2 ${d.revenue_growth >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+            {d.revenue_growth >= 0 ? "+" : ""}{d.revenue_growth}% YoY
+          </span>
+        )}
+      </p>
+      <p>Net Income <span className="font-semibold text-white">{fmt(d.ni)}</span>
+        {d.ni_growth != null && (
+          <span className={`ml-2 ${d.ni_growth >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+            {d.ni_growth >= 0 ? "+" : ""}{d.ni_growth}% YoY
+          </span>
+        )}
+      </p>
+    </div>
+  );
+}
+
+const SIGNALS: { pattern: string; interpretation: string; action: string; color: string }[] = [
+  {
+    pattern:        "Revenue decelerating 3+ quarters",
+    interpretation: "Growth story weakening; multiple will compress",
+    action:         "Trim candidate",
+    color:          "text-red-400",
+  },
+  {
+    pattern:        "Earnings growing faster than revenue",
+    interpretation: "Margin expansion — operating leverage kicking in",
+    action:         "Hold / add",
+    color:          "text-emerald-400",
+  },
+  {
+    pattern:        "Revenue ↑, net income ↓",
+    interpretation: "Cost structure deteriorating; margins under pressure",
+    action:         "Watch closely",
+    color:          "text-amber-400",
+  },
+  {
+    pattern:        "Revenue flat + P/E near 2yr high",
+    interpretation: "Pure multiple expansion with no fundamental support",
+    action:         "Strong trim signal",
+    color:          "text-red-400",
+  },
+  {
+    pattern:        "Revenue re-accelerating after dip",
+    interpretation: "Possible turnaround in progress",
+    action:         "Hold, watch next Q",
+    color:          "text-amber-400",
+  },
+  {
+    pattern:        "20%+ revenue + 30%+ earnings growth",
+    interpretation: "Growth compounding — premium valuation justified",
+    action:         "Hold / add",
+    color:          "text-emerald-400",
+  },
+];
+
+interface GrowthChartProps { data: GrowthBar[] }
+
+export function GrowthChart({ data }: GrowthChartProps) {
+  if (!data.length) return <Empty text="Growth data loading…" />;
+
+  // Only show quarters that have YoY data (need 4 prior quarters)
+  const withGrowth = data.filter(d => d.revenue_growth != null || d.ni_growth != null);
+
+  return (
+    <div className="space-y-6">
+
+      {/* Revenue bars */}
+      <div>
+        <p className="mb-2 text-xs font-medium text-gray-400">TTM Revenue — quarterly (YoY % change)</p>
+        <ResponsiveContainer width="100%" height={160}>
+          <BarChart data={withGrowth} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
+            <XAxis dataKey="quarter" tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+            <YAxis
+              tickFormatter={v => `${v > 0 ? "+" : ""}${v}%`}
+              tick={{ fontSize: 10, fill: "#6b7280" }} width={44}
+              axisLine={false} tickLine={false}
+            />
+            <Tooltip content={<GrowthTooltip />} />
+            <ReferenceLine y={0} stroke="#374151" />
+            <Bar dataKey="revenue_growth" radius={[3, 3, 0, 0]} name="Revenue YoY %">
+              {withGrowth.map((d, i) => (
+                <Cell key={i} fill={(d.revenue_growth ?? 0) >= 0 ? "#6366f1" : "#ef4444"} />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+
+      {/* Earnings bars */}
+      <div>
+        <p className="mb-2 text-xs font-medium text-gray-400">TTM Net Income — quarterly (YoY % change)</p>
+        <ResponsiveContainer width="100%" height={160}>
+          <BarChart data={withGrowth} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
+            <XAxis dataKey="quarter" tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+            <YAxis
+              tickFormatter={v => `${v > 0 ? "+" : ""}${v}%`}
+              tick={{ fontSize: 10, fill: "#6b7280" }} width={44}
+              axisLine={false} tickLine={false}
+            />
+            <Tooltip content={<GrowthTooltip />} />
+            <ReferenceLine y={0} stroke="#374151" />
+            <Bar dataKey="ni_growth" radius={[3, 3, 0, 0]} name="Net Income YoY %">
+              {withGrowth.map((d, i) => (
+                <Cell key={i} fill={(d.ni_growth ?? 0) >= 0 ? "#10b981" : "#ef4444"} />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+
+      {/* Signal interpretation table */}
+      <div>
+        <p className="mb-2 text-xs font-medium text-gray-400">How to read this chart</p>
+        <div className="overflow-x-auto rounded-lg border border-gray-800">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-gray-800 bg-gray-800/50">
+                <th className="px-3 py-2 text-left font-medium text-gray-400">Pattern</th>
+                <th className="px-3 py-2 text-left font-medium text-gray-400">Interpretation</th>
+                <th className="px-3 py-2 text-left font-medium text-gray-400">Signal</th>
+              </tr>
+            </thead>
+            <tbody>
+              {SIGNALS.map((s, i) => (
+                <tr key={i} className="border-b border-gray-800/50 hover:bg-gray-800/30 transition-colors">
+                  <td className="px-3 py-2 text-gray-300 font-mono text-[11px]">{s.pattern}</td>
+                  <td className="px-3 py-2 text-gray-400">{s.interpretation}</td>
+                  <td className={`px-3 py-2 font-semibold ${s.color}`}>{s.action}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
     </div>
   );
 }

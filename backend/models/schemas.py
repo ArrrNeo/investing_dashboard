@@ -205,6 +205,17 @@ class ValuationBar(BaseModel):
     price: Optional[float] = None
     pe: Optional[float] = None
     ps: Optional[float] = None
+    ttm_revenue: Optional[float] = None
+    ttm_ni: Optional[float] = None
+
+
+class GrowthBar(BaseModel):
+    quarter: str          # e.g. "Q2 2025"
+    end_date: str         # ISO date of quarter end
+    revenue: float        # TTM revenue in dollars
+    ni: float             # TTM net income in dollars
+    revenue_growth: Optional[float] = None   # YoY %
+    ni_growth: Optional[float] = None        # YoY %
 
 # --- Trade Stats ---
 

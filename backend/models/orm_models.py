@@ -205,6 +205,8 @@ class ValuationHistory(Base):
     price: Mapped[float | None] = mapped_column(Float, nullable=True)
     pe: Mapped[float | None] = mapped_column(Float, nullable=True)
     ps: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ttm_revenue: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ttm_ni: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     __table_args__ = (UniqueConstraint("ticker", "date"),)
 
