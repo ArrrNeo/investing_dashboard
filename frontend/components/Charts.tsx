@@ -58,9 +58,9 @@ function shortDate(d: string) {
 
 // ── Price chart ───────────────────────────────────────────────────────────────
 
-interface PriceChartProps { data: HistoricalBar[] }
+interface PriceChartProps { data: HistoricalBar[]; hoveredDate?: string | null }
 
-export function PriceChart({ data }: PriceChartProps) {
+export function PriceChart({ data, hoveredDate }: PriceChartProps) {
   if (!data.length) return <Empty text="Price data loading…" />;
 
   const minClose = Math.min(...data.map(d => d.low))  * 0.995;
@@ -95,6 +95,7 @@ export function PriceChart({ data }: PriceChartProps) {
           />
           <YAxis yAxisId="vol" orientation="right" hide domain={[0, maxVol * 5]} />
           <Tooltip content={<PriceTooltip />} />
+          {hoveredDate && <ReferenceLine x={hoveredDate} yAxisId="price" stroke="#f59e0b" strokeWidth={1} strokeDasharray="4 2" strokeOpacity={0.8} />}
           <Bar yAxisId="vol" dataKey="volume" fill="#374151" opacity={0.5} />
           <Area
             yAxisId="price" type="monotone" dataKey="close"
@@ -117,6 +118,7 @@ export function PriceChart({ data }: PriceChartProps) {
           <ReferenceLine y={70} stroke="#ef4444" strokeDasharray="4 2" strokeOpacity={0.6} />
           <ReferenceLine y={30} stroke="#10b981" strokeDasharray="4 2" strokeOpacity={0.6} />
           <ReferenceLine y={50} stroke="#374151" strokeDasharray="2 4" strokeOpacity={0.5} />
+          {hoveredDate && <ReferenceLine x={hoveredDate} stroke="#f59e0b" strokeWidth={1} strokeDasharray="4 2" strokeOpacity={0.8} />}
           <Line
             type="monotone" dataKey="rsi" stroke="#f59e0b" strokeWidth={1.5}
             dot={false} activeDot={{ r: 2 }} connectNulls
@@ -174,7 +176,7 @@ export function PnlChart({ data }: PnlChartProps) {
 
 // ── Valuation chart (P/E and P/S history) ────────────────────────────────────
 
-interface ValuationChartProps { data: ValuationBar[] }
+interface ValuationChartProps { data: ValuationBar[]; hoveredDate?: string | null }
 
 function ValuationTooltip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
@@ -200,7 +202,7 @@ function stat(vals: number[]) {
   };
 }
 
-export function ValuationChart({ data }: ValuationChartProps) {
+export function ValuationChart({ data, hoveredDate }: ValuationChartProps) {
   if (!data.length) return <Empty text="Valuation history loading…" />;
 
   const peVals = data.map(d => d.pe).filter((v): v is number => v != null);
@@ -270,6 +272,7 @@ export function ValuationChart({ data }: ValuationChartProps) {
               axisLine={false} tickLine={false}
             />
             <Tooltip content={<ValuationTooltip />} />
+            {hoveredDate && <ReferenceLine x={hoveredDate} stroke="#f59e0b" strokeWidth={1} strokeDasharray="4 2" strokeOpacity={0.8} />}
             {hasPe && (
               <Line type="monotone" dataKey="pe" stroke="#6366f1" strokeWidth={1.5}
                 dot={false} connectNulls name="P/E" />
@@ -367,9 +370,9 @@ const SIGNALS: { pattern: string; interpretation: string; action: string; color:
   },
 ];
 
-interface GrowthChartProps { data: GrowthBar[] }
+interface GrowthChartProps { data: GrowthBar[]; onHover?: (date: string | null) => void }
 
-export function GrowthChart({ data }: GrowthChartProps) {
+export function GrowthChart({ data, onHover }: GrowthChartProps) {
   if (!data.length) return <Empty text="Growth data loading…" />;
 
   // Only show quarters that have YoY data (need 4 prior quarters)
@@ -382,7 +385,9 @@ export function GrowthChart({ data }: GrowthChartProps) {
       <div>
         <p className="mb-2 text-xs font-medium text-gray-400">TTM Revenue — quarterly (YoY % change)</p>
         <ResponsiveContainer width="100%" height={160}>
-          <BarChart syncId="price-rsi" data={withGrowth} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <BarChart data={withGrowth} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}
+            onMouseMove={(s: any) => onHover?.(s?.activePayload?.[0]?.payload?.end_date ?? null)}
+            onMouseLeave={() => onHover?.(null)}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
             <XAxis dataKey="end_date" tickFormatter={d => withGrowth.find(q => q.end_date === d)?.quarter ?? d}
               tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />
@@ -406,7 +411,9 @@ export function GrowthChart({ data }: GrowthChartProps) {
       <div>
         <p className="mb-2 text-xs font-medium text-gray-400">TTM Net Income — quarterly (YoY % change)</p>
         <ResponsiveContainer width="100%" height={160}>
-          <BarChart syncId="price-rsi" data={withGrowth} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <BarChart data={withGrowth} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}
+            onMouseMove={(s: any) => onHover?.(s?.activePayload?.[0]?.payload?.end_date ?? null)}
+            onMouseLeave={() => onHover?.(null)}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
             <XAxis dataKey="end_date" tickFormatter={d => withGrowth.find(q => q.end_date === d)?.quarter ?? d}
               tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />
@@ -471,7 +478,7 @@ function AbsoluteTooltip({ active, payload, label }: any) {
   );
 }
 
-export function AbsoluteGrowthChart({ data }: { data: GrowthBar[] }) {
+export function AbsoluteGrowthChart({ data, onHover }: { data: GrowthBar[]; onHover?: (date: string | null) => void }) {
   if (!data.length) return <Empty text="Revenue data loading…" />;
 
   const fmt = (v: number) => v >= 1e9 ? `$${(v / 1e9).toFixed(0)}B` : `$${(v / 1e6).toFixed(0)}M`;
@@ -481,7 +488,9 @@ export function AbsoluteGrowthChart({ data }: { data: GrowthBar[] }) {
       <div>
         <p className="mb-2 text-xs font-medium text-gray-400">TTM Revenue (absolute)</p>
         <ResponsiveContainer width="100%" height={160}>
-          <BarChart syncId="price-rsi" data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}
+            onMouseMove={(s: any) => onHover?.(s?.activePayload?.[0]?.payload?.end_date ?? null)}
+            onMouseLeave={() => onHover?.(null)}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
             <XAxis dataKey="end_date" tickFormatter={d => data.find(q => q.end_date === d)?.quarter ?? d}
               tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />
@@ -494,7 +503,9 @@ export function AbsoluteGrowthChart({ data }: { data: GrowthBar[] }) {
       <div>
         <p className="mb-2 text-xs font-medium text-gray-400">TTM Net Income (absolute)</p>
         <ResponsiveContainer width="100%" height={160}>
-          <BarChart syncId="price-rsi" data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}
+            onMouseMove={(s: any) => onHover?.(s?.activePayload?.[0]?.payload?.end_date ?? null)}
+            onMouseLeave={() => onHover?.(null)}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
             <XAxis dataKey="end_date" tickFormatter={d => data.find(q => q.end_date === d)?.quarter ?? d}
               tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false} />

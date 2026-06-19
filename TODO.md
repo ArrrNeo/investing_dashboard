@@ -1,26 +1,32 @@
-# TODO
+# App TODO / Known Issues
 
-## Historical Portfolio Snapshots
+## Bugs
 
-**Use case:** Track net worth and portfolio value over time.
+### [ ] Crosshair sync wrong date on growth charts
+When hovering over a bar in the Revenue & Earnings Growth % chart (or Absolute Revenue/NI chart),
+the Price/RSI and Valuation History charts show a tooltip with a wrong date (e.g. hovering Q2 2026
+highlights 2024-07-01 on the price chart).
 
-Once per day after market close, snapshot each held position (price, market value,
-unrealized P&L, RSI) into the `historical_snapshots` table. This builds a personal
-time series enabling:
+**Root cause:** Recharts `syncId` syncs charts by **array index**, not by date value. The growth
+chart has ~8 bars over 2 years; the price chart has ~500 daily bars. Hovering bar index 3 on the
+growth chart highlights data point index 3 on the price chart (day 3 of 500), not the matching date.
 
-- Portfolio net worth chart (1W / 1M / 3M / 1Y)
-- Per-ticker P&L history
-- RSI history at time of purchase
+**Fix direction:** Either:
+- Remove `syncId` from the growth/absolute charts (crosshair won't sync, but no misleading date)
+- OR on growth bar hover, draw a `ReferenceLine` on the price chart at the matching `end_date`
+  instead of relying on syncId index matching
 
-SnapTrade + Polygon don't provide historical *portfolio* value — they only know
-current positions and market prices. The only way to reconstruct "what was my
-portfolio worth on date X" is to snapshot it daily yourself.
+---
 
-**What exists already:**
-- `historical_snapshots` table in `orm_models.py` (schema ready, unpopulated)
-- Fields: `user_id`, `ticker`, `date`, `open`, `high`, `low`, `close`, `volume`, `pe_ratio`, `market_value`, `unrealized_pnl`
+## Feature Requests / Backlog
 
-**What needs building:**
-- APScheduler job: runs daily after 4 PM ET, writes one row per held position
-- `GET /api/historical/{ticker}` endpoint: reads snapshots for charts
-- Frontend chart component (Recharts): total portfolio value over time + per-ticker drill-down
+### [ ] Historical portfolio snapshots (daily net worth tracking)
+Daily snapshot of held positions into `historical_snapshots` table after market close.
+Enables portfolio net worth chart over time and per-ticker P&L history.
+Schema already exists in `orm_models.py` — needs APScheduler job + endpoint + chart.
+
+### [ ] cycle sort by "absolute P&L inc", "absolute P&L dec", "% P&L inc", "% P&L dec" on clicking "P&L"
+
+### [ ] cycle sort by "absolute Day Change inc", "absolute Day Change dec", "% Day Change inc", "% Day Change dec" on clicking "Day Change"
+
+### [ ] save/retain "sort by" key between refreh and page loads.

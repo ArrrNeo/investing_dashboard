@@ -21,6 +21,7 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
   const { ticker } = use(params);
   const router     = useRouter();
   const [days, setDays] = useState(365);
+  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
 
   useEffect(() => {
     if (!localStorage.getItem("token")) router.push("/login");
@@ -140,7 +141,7 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
               </button>
             </div>
           ) : (
-            <PriceChart data={visibleBars} />
+            <PriceChart data={visibleBars} hoveredDate={hoveredDate} />
           )}
         </div>
 
@@ -150,7 +151,7 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
             Valuation History
             <span className="ml-2 text-xs text-gray-500">P/E and P/S — {TIMEFRAMES.find(t => t.days === days)?.label ?? "custom"}</span>
           </h2>
-          <ValuationChart data={valuation} />
+          <ValuationChart data={valuation} hoveredDate={hoveredDate} />
         </div>
 
         {/* Revenue & Earnings Growth chart */}
@@ -159,7 +160,7 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
             Revenue &amp; Earnings Growth
             <span className="ml-2 text-xs text-gray-500">quarterly TTM, YoY % change</span>
           </h2>
-          <GrowthChart data={growth} />
+          <GrowthChart data={growth} onHover={setHoveredDate} />
         </div>
 
         {/* Absolute Revenue & Net Income chart */}
@@ -168,7 +169,7 @@ export default function ChartPage({ params }: { params: Promise<{ ticker: string
             Revenue &amp; Net Income
             <span className="ml-2 text-xs text-gray-500">quarterly TTM, absolute values</span>
           </h2>
-          <AbsoluteGrowthChart data={growth} />
+          <AbsoluteGrowthChart data={growth} onHover={setHoveredDate} />
         </div>
 
         {/* Position P&L chart */}
