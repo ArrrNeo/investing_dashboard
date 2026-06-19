@@ -15,6 +15,11 @@ interface Props {
 }
 
 type SortKey = keyof Position;
+type CycleSortMode = "abs_desc" | "abs_asc" | "pct_desc" | "pct_asc";
+const CYCLE: CycleSortMode[] = ["abs_desc", "abs_asc", "pct_desc", "pct_asc"];
+const CYCLE_LABELS: Record<CycleSortMode, string> = {
+  abs_desc: "$↓", abs_asc: "$↑", pct_desc: "%↓", pct_asc: "%↑",
+};
 
 // ── Formatters ──────────────────────────────────────────────────────────────
 
@@ -703,6 +708,8 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
 
   const [sortKey, setSortKey]   = useState<SortKey>("market_value");
   const [sortDir, setSortDir]   = useState<"asc" | "desc">("desc");
+  const [pnlMode, setPnlMode]       = useState<CycleSortMode>("abs_desc");
+  const [dayChgMode, setDayChgMode] = useState<CycleSortMode>("abs_desc");
   const [filter, setFilter]     = useState("");
   const [showColPicker, setShowColPicker] = useState(false);
   const [groupedView, setGroupedView] = useState<boolean>(() => {
@@ -751,6 +758,16 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
   }
 
   function handleSort(key: SortKey) {
+    if (key === "unrealized_pnl") {
+      setPnlMode(prev => CYCLE[(CYCLE.indexOf(prev) + 1) % CYCLE.length]);
+      setSortKey("unrealized_pnl");
+      return;
+    }
+    if (key === "day_change_pct") {
+      setDayChgMode(prev => CYCLE[(CYCLE.indexOf(prev) + 1) % CYCLE.length]);
+      setSortKey("day_change_pct");
+      return;
+    }
     setSortKey(prev => {
       setSortDir(prev === key ? d => d === "asc" ? "desc" : "asc" : () => "desc");
       return key;
@@ -764,6 +781,24 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
   });
 
   const sorted = [...filtered].sort((a, b) => {
+    if (sortKey === "unrealized_pnl") {
+      const useAbs = pnlMode === "abs_desc" || pnlMode === "abs_asc";
+      const asc    = pnlMode === "abs_asc"  || pnlMode === "pct_asc";
+      const av = useAbs ? (a.unrealized_pnl ?? -Infinity) : (a.unrealized_pnl_pct ?? -Infinity);
+      const bv = useAbs ? (b.unrealized_pnl ?? -Infinity) : (b.unrealized_pnl_pct ?? -Infinity);
+      const cmp = av < bv ? -1 : av > bv ? 1 : 0;
+      return asc ? cmp : -cmp;
+    }
+    if (sortKey === "day_change_pct") {
+      const useAbs = dayChgMode === "abs_desc" || dayChgMode === "abs_asc";
+      const asc    = dayChgMode === "abs_asc"  || dayChgMode === "pct_asc";
+      const dayChangeAbs = (p: Position) =>
+        p.prev_close != null ? (p.price - p.prev_close) * p.units : -Infinity;
+      const av = useAbs ? dayChangeAbs(a) : (a.day_change_pct ?? -Infinity);
+      const bv = useAbs ? dayChangeAbs(b) : (b.day_change_pct ?? -Infinity);
+      const cmp = av < bv ? -1 : av > bv ? 1 : 0;
+      return asc ? cmp : -cmp;
+    }
     const av = a[sortKey] ?? (typeof a[sortKey] === "number" ? -Infinity : "");
     const bv = b[sortKey] ?? (typeof b[sortKey] === "number" ? -Infinity : "");
     const cmp = av < bv ? -1 : av > bv ? 1 : 0;
@@ -785,10 +820,17 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
 
   function Th({ label, k }: { label: string; k: SortKey }) {
     const active = sortKey === k;
+    const indicator = active
+      ? k === "unrealized_pnl"
+        ? <span className="ml-1 opacity-60">{CYCLE_LABELS[pnlMode]}</span>
+        : k === "day_change_pct"
+          ? <span className="ml-1 opacity-60">{CYCLE_LABELS[dayChgMode]}</span>
+          : <span className="ml-1 opacity-60">{sortDir === "asc" ? "↑" : "↓"}</span>
+      : null;
     return (
       <th className="cursor-pointer select-none whitespace-nowrap px-3 py-2 text-left text-xs font-medium text-gray-400 hover:text-gray-200"
         onClick={() => handleSort(k)}>
-        {label}{active && <span className="ml-1 opacity-60">{sortDir === "asc" ? "↑" : "↓"}</span>}
+        {label}{indicator}
       </th>
     );
   }
