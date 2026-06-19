@@ -199,9 +199,9 @@ def _cache_rows_to_positions(
             rsi=md.rsi if md else None,
             week_52_high=md.week_52_high if md else None,
             week_52_low=md.week_52_low if md else None,
-            prev_close=md.prev_close if md else None,
+            prev_close=md.prev_close if (md and row.asset_type != "option") else None,
             day_change_pct=round((row.price - md.prev_close) / md.prev_close * 100, 2)
-                if (md and md.prev_close and md.prev_close > 0) else None,
+                if (md and md.prev_close and md.prev_close > 0 and row.asset_type != "option") else None,
             one_week_change=md.one_week_change if md else None,
             one_month_change=md.one_month_change if md else None,
             one_year_change=md.one_year_change if md else None,
