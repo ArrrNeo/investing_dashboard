@@ -152,8 +152,11 @@ def get_growth_history(
         ni_growth: float | None = None
         if prior and prior.get("ttm_revenue") and prior["ttm_revenue"] != 0 and ttm_rev:
             rev_growth = round((ttm_rev / prior["ttm_revenue"] - 1) * 100, 1)
-        if prior and prior.get("ttm_ni") and prior["ttm_ni"] > 0 and ttm_ni is not None:
-            ni_growth = round((ttm_ni / prior["ttm_ni"] - 1) * 100, 1)
+        prior_ni = prior.get("ttm_ni") if prior else None
+        if prior_ni is not None and prior_ni != 0 and ttm_ni is not None:
+            # Use abs(prior_ni) as denominator so negative prior years still
+            # produce a meaningful %; sign is preserved by (current - prior).
+            ni_growth = round((ttm_ni - prior_ni) / abs(prior_ni) * 100, 1)
         result_all.append(GrowthBar(
             quarter=quarter_label,
             end_date=q["end_date"],
