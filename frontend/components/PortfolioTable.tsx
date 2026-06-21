@@ -706,10 +706,18 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
   const qc = useQueryClient();
   const invalidate = () => qc.invalidateQueries({ queryKey: ["portfolio"] });
 
-  const [sortKey, setSortKey]   = useState<SortKey>("market_value");
-  const [sortDir, setSortDir]   = useState<"asc" | "desc">("desc");
-  const [pnlMode, setPnlMode]       = useState<CycleSortMode>("abs_desc");
-  const [dayChgMode, setDayChgMode] = useState<CycleSortMode>("abs_desc");
+  const [sortKey, setSortKey]   = useState<SortKey>(() => {
+    try { return (localStorage.getItem("portfolio_sort_key") as SortKey) || "market_value"; } catch { return "market_value"; }
+  });
+  const [sortDir, setSortDir]   = useState<"asc" | "desc">(() => {
+    try { return (localStorage.getItem("portfolio_sort_dir") as "asc" | "desc") || "desc"; } catch { return "desc"; }
+  });
+  const [pnlMode, setPnlMode]       = useState<CycleSortMode>(() => {
+    try { return (localStorage.getItem("portfolio_pnl_mode") as CycleSortMode) || "abs_desc"; } catch { return "abs_desc"; }
+  });
+  const [dayChgMode, setDayChgMode] = useState<CycleSortMode>(() => {
+    try { return (localStorage.getItem("portfolio_daychg_mode") as CycleSortMode) || "abs_desc"; } catch { return "abs_desc"; }
+  });
   const [filter, setFilter]     = useState("");
   const [showColPicker, setShowColPicker] = useState(false);
   const [groupedView, setGroupedView] = useState<boolean>(() => {
@@ -758,18 +766,29 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
   }
 
   function handleSort(key: SortKey) {
+    try { localStorage.setItem("portfolio_sort_key", key); } catch {}
     if (key === "unrealized_pnl") {
-      setPnlMode(prev => CYCLE[(CYCLE.indexOf(prev) + 1) % CYCLE.length]);
+      setPnlMode(prev => {
+        const next = CYCLE[(CYCLE.indexOf(prev) + 1) % CYCLE.length];
+        try { localStorage.setItem("portfolio_pnl_mode", next); } catch {}
+        return next;
+      });
       setSortKey("unrealized_pnl");
       return;
     }
     if (key === "day_change_pct") {
-      setDayChgMode(prev => CYCLE[(CYCLE.indexOf(prev) + 1) % CYCLE.length]);
+      setDayChgMode(prev => {
+        const next = CYCLE[(CYCLE.indexOf(prev) + 1) % CYCLE.length];
+        try { localStorage.setItem("portfolio_daychg_mode", next); } catch {}
+        return next;
+      });
       setSortKey("day_change_pct");
       return;
     }
     setSortKey(prev => {
-      setSortDir(prev === key ? d => d === "asc" ? "desc" : "asc" : () => "desc");
+      const nextDir = prev === key ? (sortDir === "asc" ? "desc" : "asc") : "desc";
+      try { localStorage.setItem("portfolio_sort_dir", nextDir); } catch {}
+      setSortDir(nextDir);
       return key;
     });
   }
