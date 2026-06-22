@@ -1,6 +1,7 @@
 "use client";
 
 import type { Account } from "@/lib/types";
+import { useHideAmounts, HIDDEN } from "@/lib/hideAmounts";
 
 interface Props {
   accounts: Account[];
@@ -14,6 +15,7 @@ function fmt(n: number) {
 
 export function AccountSelector({ accounts, selectedId, onChange }: Props) {
   const totalValue = accounts.reduce((s, a) => s + a.total_value, 0);
+  const { hide } = useHideAmounts();
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -26,7 +28,7 @@ export function AccountSelector({ accounts, selectedId, onChange }: Props) {
         }`}
       >
         All Accounts
-        <span className="ml-2 text-xs opacity-70">{fmt(totalValue)}</span>
+        <span className="ml-2 text-xs opacity-70">{hide ? HIDDEN : fmt(totalValue)}</span>
       </button>
 
       {accounts.map((acct) => (
@@ -40,7 +42,7 @@ export function AccountSelector({ accounts, selectedId, onChange }: Props) {
           }`}
         >
           {acct.name}
-          <span className="ml-2 text-xs opacity-70">{fmt(acct.total_value)}</span>
+          <span className="ml-2 text-xs opacity-70">{hide ? HIDDEN : fmt(acct.total_value)}</span>
         </button>
       ))}
     </div>
