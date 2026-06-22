@@ -92,7 +92,7 @@ export default function SettingsPage() {
   return (
     <div className="min-h-screen">
       <Nav />
-      <main className="mx-auto max-w-3xl space-y-8 px-4 py-6">
+      <main className="w-full space-y-8 px-6 py-6">
 
         {/* ── Broker Connections ─────────────────────────────────────────── */}
         <section className="space-y-4">

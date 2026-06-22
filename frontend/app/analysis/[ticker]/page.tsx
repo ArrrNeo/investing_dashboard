@@ -106,7 +106,7 @@ export default function AnalysisPage({ params }: { params: Promise<{ ticker: str
   return (
     <div className="min-h-screen">
       <Nav />
-      <main className="mx-auto max-w-4xl space-y-6 px-4 py-6">
+      <main className="w-full space-y-6 px-6 py-6">
 
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -225,7 +225,7 @@ export default function AnalysisPage({ params }: { params: Promise<{ ticker: str
           )}
         </div>
 
-        {/* Valuation history chart */}
+        {/* Valuation History */}
         <div className="rounded-xl border border-gray-800 bg-gray-900 p-4">
           <h2 className="mb-4 text-sm font-medium text-gray-300">
             Valuation History
@@ -234,7 +234,7 @@ export default function AnalysisPage({ params }: { params: Promise<{ ticker: str
           <ValuationChart data={valuation} hoveredDate={hoveredDate} />
         </div>
 
-        {/* Revenue & Earnings Growth chart */}
+        {/* Revenue & Earnings Growth % */}
         <div className="rounded-xl border border-gray-800 bg-gray-900 p-4">
           <h2 className="mb-4 text-sm font-medium text-gray-300">
             Revenue &amp; Earnings Growth
@@ -243,7 +243,7 @@ export default function AnalysisPage({ params }: { params: Promise<{ ticker: str
           <GrowthChart data={growth} onHover={setHoveredDate} />
         </div>
 
-        {/* Absolute Revenue & Net Income chart */}
+        {/* Revenue & Net Income absolute */}
         <div className="rounded-xl border border-gray-800 bg-gray-900 p-4">
           <h2 className="mb-4 text-sm font-medium text-gray-300">
             Revenue &amp; Net Income

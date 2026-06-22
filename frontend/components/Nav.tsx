@@ -22,7 +22,7 @@ export function Nav({ right }: { right?: React.ReactNode }) {
 
   return (
     <header className="border-b border-gray-800 bg-gray-900">
-      <div className="mx-auto flex max-w-[1600px] items-center gap-6 px-4 py-3">
+      <div className="flex items-center gap-6 px-6 py-3">
         <span className="text-base font-semibold">Portfolio Tracker</span>
 
         <nav className="flex gap-1">

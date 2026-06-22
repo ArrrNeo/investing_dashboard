@@ -76,7 +76,7 @@ export default function OrdersPage() {
   return (
     <div className="min-h-screen">
       <Nav />
-      <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-6">
+      <main className="w-full space-y-4 px-6 py-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-xl font-semibold">Order History</h1>
           <div className="flex flex-wrap items-center gap-2">

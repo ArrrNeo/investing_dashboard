@@ -129,7 +129,7 @@ export default function DashboardPage() {
     <div className="min-h-screen">
       <Nav right={navRight} />
 
-      <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-6">
+      <main className="w-full space-y-4 px-6 py-6">
 
         {/* Staleness banner */}
         {isStale && (
