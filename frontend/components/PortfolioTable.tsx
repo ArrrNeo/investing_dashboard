@@ -262,7 +262,7 @@ function PositionRow({
     <tr className="hover:bg-gray-900/50 transition-colors">
       <td className={`px-3 py-2 ${indent ? "pl-8" : ""}`}>
         {pos.asset_type !== "option" ? (
-          <Link href={`/charts/${pos.ticker}`} className="font-medium hover:text-indigo-400 transition-colors">
+          <Link href={`/analysis/${pos.ticker}`} className="font-medium hover:text-indigo-400 transition-colors">
             {pos.ticker}
           </Link>
         ) : (
@@ -444,7 +444,7 @@ function SpreadRow({
         <div className="flex items-center gap-1.5 font-medium">
           <span className="text-gray-400 text-xs">{expanded ? "▼" : "▶"}</span>
           <Link
-            href={`/charts/${ticker}`}
+            href={`/analysis/${ticker}`}
             className="hover:text-indigo-400 transition-colors"
             onClick={e => e.stopPropagation()}
           >
