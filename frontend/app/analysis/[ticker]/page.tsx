@@ -23,7 +23,7 @@ export default function AnalysisPage({ params }: { params: Promise<{ ticker: str
   const { ticker } = use(params);
   const router     = useRouter();
   const qc         = useQueryClient();
-  const [days, setDays]             = useState(365);
+  const [days, setDays]             = useState(730);
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
 
   // Thesis state
