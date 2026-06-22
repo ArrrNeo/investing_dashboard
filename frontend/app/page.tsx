@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { Nav } from "@/components/Nav";
 import { AccountSelector } from "@/components/AccountSelector";
 import { PortfolioTable } from "@/components/PortfolioTable";
+import { NetWorthChart } from "@/components/Charts";
 
 function isMarketOpen(): boolean {
   const now = new Date();
@@ -69,6 +70,12 @@ export default function DashboardPage() {
     queryFn: () => api.orders.tradeStats(tradeN),
     staleTime: 60 * 60 * 1000,
     gcTime: 2 * 60 * 60 * 1000,
+  });
+
+  const { data: netWorth = [] } = useQuery({
+    queryKey: ["net-worth"],
+    queryFn: () => api.historical.netWorth(365),
+    staleTime: 60 * 60 * 1000,
   });
 
   const isLoading = accountsLoading || portfolioLoading;
@@ -148,6 +155,17 @@ export default function DashboardPage() {
             localStorage.setItem("selected_account", id);
             setSelectedId(id);
           }} />
+        )}
+
+        {/* Net worth chart */}
+        {netWorth.length > 0 && (
+          <div className="rounded-xl border border-gray-800 bg-gray-900 p-4">
+            <h2 className="mb-4 text-sm font-medium text-gray-300">
+              Portfolio Net Worth
+              <span className="ml-2 text-xs text-gray-500">daily snapshots · last {netWorth.length} trading days</span>
+            </h2>
+            <NetWorthChart data={netWorth} />
+          </div>
         )}
 
         {isLoading ? (

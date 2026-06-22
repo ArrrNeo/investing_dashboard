@@ -4,7 +4,8 @@ from sqlalchemy.orm import Session
 
 from models.database import get_db
 from models.orm_models import AppUser, HistoricalSnapshot, ValuationHistory
-from models.schemas import HistoricalBar, PositionSnapshot, ValuationBar, GrowthBar
+from models.schemas import HistoricalBar, PositionSnapshot, ValuationBar, GrowthBar, NetWorthBar
+from sqlalchemy import func
 from services.auth_service import get_current_user
 from services.polygon_service import polygon, PolygonService
 from services.simfin_service import SimFinService
@@ -97,6 +98,35 @@ def get_position_history(
             unrealized_pnl=r.unrealized_pnl or 0.0,
             close=r.close,
         )
+        for r in rows
+    ]
+
+
+@router.get("/net-worth", response_model=list[NetWorthBar])
+def get_net_worth(
+    days: int = 365,
+    current_user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Daily total portfolio value across all tickers."""
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    rows = (
+        db.query(
+            HistoricalSnapshot.date,
+            func.sum(HistoricalSnapshot.market_value).label("total_value"),
+            func.sum(HistoricalSnapshot.unrealized_pnl).label("total_pnl"),
+        )
+        .filter(
+            HistoricalSnapshot.user_id == current_user.id,
+            HistoricalSnapshot.date >= cutoff,
+            HistoricalSnapshot.market_value.isnot(None),
+        )
+        .group_by(HistoricalSnapshot.date)
+        .order_by(HistoricalSnapshot.date)
+        .all()
+    )
+    return [
+        NetWorthBar(date=r.date, total_value=round(r.total_value, 2), total_pnl=round(r.total_pnl or 0, 2))
         for r in rows
     ]
 

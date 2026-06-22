@@ -142,6 +142,12 @@ export interface GrowthBar {
   ni_growth: number | null;
 }
 
+export interface NetWorthBar {
+  date: string;
+  total_value: number;
+  total_pnl: number;
+}
+
 export interface Group {
   id: string;
   name: string;

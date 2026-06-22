@@ -5,7 +5,8 @@ import {
   Area, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ReferenceLine, Cell,
 } from "recharts";
-import type { HistoricalBar, PositionSnapshot, ValuationBar, GrowthBar } from "@/lib/types";
+import type { HistoricalBar, PositionSnapshot, ValuationBar, GrowthBar, NetWorthBar } from "@/lib/types";
+import { useHideAmounts, HIDDEN } from "@/lib/hideAmounts";
 
 // ── Tooltip ──────────────────────────────────────────────────────────────────
 
@@ -529,6 +530,99 @@ function Empty({ text }: { text: string }) {
   return (
     <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-gray-700 text-sm text-gray-500">
       {text}
+    </div>
+  );
+}
+
+// ── Net Worth chart ───────────────────────────────────────────────────────────
+
+function NetWorthTooltip({ active, payload, label }: any) {
+  const { hide } = useHideAmounts();
+  if (!active || !payload?.length) return null;
+  const d = payload[0]?.payload as NetWorthBar;
+  const fmt = (v: number) =>
+    new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0 }).format(v);
+  return (
+    <div className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs shadow-xl">
+      <p className="mb-1 font-medium text-gray-200">{label}</p>
+      <p>Value <span className="text-indigo-400">{hide ? HIDDEN : fmt(d.total_value)}</span></p>
+      <p>P&amp;L <span className={d.total_pnl >= 0 ? "text-emerald-400" : "text-red-400"}>{hide ? HIDDEN : fmt(d.total_pnl)}</span></p>
+    </div>
+  );
+}
+
+export function NetWorthChart({ data }: { data: NetWorthBar[] }) {
+  const { hide } = useHideAmounts();
+  if (!data.length) return <Empty text="No portfolio snapshots yet — check back after market close today." />;
+
+  const fmt = (v: number) =>
+    v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(2)}M` : `$${(v / 1_000).toFixed(0)}K`;
+
+  const minVal = Math.min(...data.map(d => d.total_value)) * 0.995;
+  const maxVal = Math.max(...data.map(d => d.total_value)) * 1.005;
+  const first  = data[0].total_value;
+  const last   = data[data.length - 1].total_value;
+  const overallChg = ((last - first) / first) * 100;
+  const color  = last >= first ? "#6366f1" : "#ef4444";
+
+  return (
+    <div className="space-y-3">
+      {/* Summary */}
+      <div className="flex gap-6 text-sm">
+        <div>
+          <div className="text-xs text-gray-400">Current</div>
+          <div className="text-lg font-semibold">{hide ? HIDDEN : fmt(last)}</div>
+        </div>
+        <div>
+          <div className="text-xs text-gray-400">Change</div>
+          <div className={`text-lg font-semibold ${overallChg >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+            {overallChg >= 0 ? "+" : ""}{overallChg.toFixed(2)}%
+          </div>
+        </div>
+        <div>
+          <div className="text-xs text-gray-400">Unrealized P&amp;L</div>
+          <div className={`text-lg font-semibold ${data[data.length-1].total_pnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+            {hide ? HIDDEN : fmt(data[data.length-1].total_pnl)}
+          </div>
+        </div>
+      </div>
+
+      {/* Portfolio value area chart */}
+      <ResponsiveContainer width="100%" height={200}>
+        <AreaChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <defs>
+            <linearGradient id="nwGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%"  stopColor={color} stopOpacity={0.25} />
+              <stop offset="95%" stopColor={color} stopOpacity={0}    />
+            </linearGradient>
+          </defs>
+          <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
+          <XAxis dataKey="date" tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false}
+            tickFormatter={d => d.slice(5)} />
+          <YAxis tick={{ fontSize: 10, fill: "#6b7280" }} width={52} axisLine={false} tickLine={false}
+            domain={[minVal, maxVal]} tickFormatter={v => hide ? "••" : fmt(v)} />
+          <Tooltip content={<NetWorthTooltip />} />
+          <Area type="monotone" dataKey="total_value" stroke={color} strokeWidth={2}
+            fill="url(#nwGrad)" dot={false} activeDot={{ r: 3 }} />
+        </AreaChart>
+      </ResponsiveContainer>
+
+      {/* P&L bar chart */}
+      <ResponsiveContainer width="100%" height={100}>
+        <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
+          <XAxis dataKey="date" tick={{ fontSize: 10, fill: "#6b7280" }} axisLine={false} tickLine={false}
+            tickFormatter={d => d.slice(5)} />
+          <YAxis tick={{ fontSize: 10, fill: "#6b7280" }} width={52} axisLine={false} tickLine={false}
+            tickFormatter={v => hide ? "••" : fmt(v)} />
+          <Tooltip content={<NetWorthTooltip />} />
+          <Bar dataKey="total_pnl" radius={[3, 3, 0, 0]} name="Unrealized P&L">
+            {data.map((d, i) => (
+              <Cell key={i} fill={d.total_pnl >= 0 ? "#10b981" : "#ef4444"} />
+            ))}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
     </div>
   );
 }

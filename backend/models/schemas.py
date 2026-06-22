@@ -200,6 +200,11 @@ class PositionSnapshot(BaseModel):
     unrealized_pnl: float
     close: Optional[float] = None
 
+class NetWorthBar(BaseModel):
+    date: str
+    total_value: float
+    total_pnl: float
+
 class ValuationBar(BaseModel):
     date: str
     price: Optional[float] = None

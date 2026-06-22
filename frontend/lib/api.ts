@@ -1,4 +1,4 @@
-import type { Account, PortfolioResponse, BrokerConnection, AuthStatus, Order, Note, Group, HistoricalBar, PositionSnapshot, ValuationBar, GrowthBar, TradeStatsResponse } from "./types";
+import type { Account, PortfolioResponse, BrokerConnection, AuthStatus, Order, Note, Group, HistoricalBar, PositionSnapshot, ValuationBar, GrowthBar, NetWorthBar, TradeStatsResponse } from "./types";
 
 // Empty base — all /api/* calls are proxied to the backend by Next.js rewrites.
 // This means only port 3000 needs to be open to the browser.
@@ -116,5 +116,7 @@ export const api = {
       request<ValuationBar[]>(`/api/historical/${ticker}/valuation?days=${days}`),
     growth: (ticker: string, days = 9999) =>
       request<GrowthBar[]>(`/api/historical/${ticker}/growth?days=${days}`),
+    netWorth: (days = 365) =>
+      request<NetWorthBar[]>(`/api/historical/net-worth?days=${days}`),
   },
 };

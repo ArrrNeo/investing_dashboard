@@ -40,3 +40,5 @@ title - "64 character length title"
         the title text should appear in "notes" column
 
 ### [x] implement show/hide account size button, that will show/hide account sizes like total portfolio value, units etc
+
+### [ ] Every two weeks, do a detailed review of the app design / architure. identify any ad-hoc design points/changes that were implemented and might make the app less scalable. idetify improvements, optimization, add to todo.md as seperate section
