@@ -20,7 +20,7 @@ growth chart highlights data point index 3 on the price chart (day 3 of 500), no
 
 ## Feature Requests / Backlog
 
-### [ ] Historical portfolio snapshots (daily net worth tracking)
+### [x] Historical portfolio snapshots (daily net worth tracking)
 Daily snapshot of held positions into `historical_snapshots` table after market close.
 Enables portfolio net worth chart over time and per-ticker P&L history.
 Schema already exists in `orm_models.py` — needs APScheduler job + endpoint + chart.
@@ -31,7 +31,7 @@ Schema already exists in `orm_models.py` — needs APScheduler job + endpoint + 
 
 ### [x] save/retain "sort by" key between refreh and page loads.
 
-### [ ] change the "charts" page name to "analysis", add a text box named "thesis" which is user fillable, with following format:
+### [x] change the "charts" page name to "analysis", add a text box named "thesis" which is user fillable, with following format:
 
 title - "64 character length title" 
 
