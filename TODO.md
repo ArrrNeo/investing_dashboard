@@ -39,4 +39,4 @@ title - "64 character length title"
 
         the title text should appear in "notes" column
 
-### [ ] implement show/hide account size button, that will show/hide account sizes like total portfolio value, units etc
+### [x] implement show/hide account size button, that will show/hide account sizes like total portfolio value, units etc
