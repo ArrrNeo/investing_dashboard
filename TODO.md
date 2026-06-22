@@ -2,7 +2,7 @@
 
 ## Bugs
 
-### [ ] Crosshair sync wrong date on growth charts
+### [x] Crosshair sync wrong date on growth charts
 When hovering over a bar in the Revenue & Earnings Growth % chart (or Absolute Revenue/NI chart),
 the Price/RSI and Valuation History charts show a tooltip with a wrong date (e.g. hovering Q2 2026
 highlights 2024-07-01 on the price chart).
@@ -25,11 +25,11 @@ Daily snapshot of held positions into `historical_snapshots` table after market 
 Enables portfolio net worth chart over time and per-ticker P&L history.
 Schema already exists in `orm_models.py` — needs APScheduler job + endpoint + chart.
 
-### [ ] cycle sort by "absolute P&L inc", "absolute P&L dec", "% P&L inc", "% P&L dec" on clicking "P&L"
+### [x] cycle sort by "absolute P&L inc", "absolute P&L dec", "% P&L inc", "% P&L dec" on clicking "P&L"
 
-### [ ] cycle sort by "absolute Day Change inc", "absolute Day Change dec", "% Day Change inc", "% Day Change dec" on clicking "Day Change"
+### [x] cycle sort by "absolute Day Change inc", "absolute Day Change dec", "% Day Change inc", "% Day Change dec" on clicking "Day Change"
 
-### [ ] save/retain "sort by" key between refreh and page loads.
+### [x] save/retain "sort by" key between refreh and page loads.
 
 ### [ ] change the "charts" page name to "analysis", add a text box named "thesis" which is user fillable, with following format:
 
@@ -38,3 +38,5 @@ title - "64 character length title"
 "paragraph explaining what was done and why its needed"
 
         the title text should appear in "notes" column
+
+### [ ] implement show/hide account size button, that will show/hide account sizes like total portfolio value, units etc
