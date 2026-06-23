@@ -140,6 +140,28 @@ StandardError=journal
 WantedBy=default.target
 EOF
 
+cat > "$SERVICE_DIR/portfolio-worker.service" <<EOF
+[Unit]
+Description=Portfolio Tracker — background worker (positions, market data, fundamentals)
+After=network-online.target portfolio-backend.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=$BACKEND_DIR
+ExecStart=$VENV_DIR/bin/python worker.py
+Environment="PATH=$VENV_DIR/bin:$NODE_PATH:/home/$USER/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="VIRTUAL_ENV=$VENV_DIR"
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
+EOF
+
 cat > "$SERVICE_DIR/portfolio-frontend.service" <<EOF
 [Unit]
 Description=Portfolio Tracker — Next.js frontend
@@ -163,7 +185,7 @@ WantedBy=default.target
 EOF
 
 systemctl --user daemon-reload
-systemctl --user enable portfolio-backend.service portfolio-frontend.service
+systemctl --user enable portfolio-backend.service portfolio-worker.service portfolio-frontend.service
 
 # Enable linger so services start at boot (not just on login)
 if command -v loginctl >/dev/null; then
@@ -174,11 +196,13 @@ fi
 
 info "Starting services…"
 systemctl --user restart portfolio-backend.service
+systemctl --user restart portfolio-worker.service
 systemctl --user restart portfolio-frontend.service
 
 sleep 3
 
 BACKEND_STATUS=$(systemctl --user is-active portfolio-backend.service)
+WORKER_STATUS=$(systemctl --user is-active portfolio-worker.service)
 FRONTEND_STATUS=$(systemctl --user is-active portfolio-frontend.service)
 
 echo ""
@@ -186,22 +210,25 @@ echo "┌───────────────────────�
 echo "│           Portfolio Tracker — Status             │"
 echo "├──────────────────────────┬──────────────────────┤"
 printf "│ %-24s │ %-20s │\n" "portfolio-backend"  "$BACKEND_STATUS"
+printf "│ %-24s │ %-20s │\n" "portfolio-worker"   "$WORKER_STATUS"
 printf "│ %-24s │ %-20s │\n" "portfolio-frontend" "$FRONTEND_STATUS"
 echo "└──────────────────────────┴──────────────────────┘"
 echo ""
 
-if [[ "$BACKEND_STATUS" == "active" && "$FRONTEND_STATUS" == "active" ]]; then
+if [[ "$BACKEND_STATUS" == "active" && "$WORKER_STATUS" == "active" && "$FRONTEND_STATUS" == "active" ]]; then
   info "App is running:"
   echo "   Frontend → http://localhost:3001"
   echo "   Backend  → http://localhost:8000/docs"
   echo ""
   echo "Useful commands:"
   echo "   journalctl --user -u portfolio-backend  -f   # backend logs"
+  echo "   journalctl --user -u portfolio-worker   -f   # worker logs (positions/market data)"
   echo "   journalctl --user -u portfolio-frontend -f   # frontend logs"
   echo "   ./setup.sh --restart-only                    # rebuild after git pull"
 else
   warn "One or more services failed to start. Check logs:"
   [[ "$BACKEND_STATUS"  != "active" ]] && echo "   journalctl --user -u portfolio-backend  -xe"
+  [[ "$WORKER_STATUS"   != "active" ]] && echo "   journalctl --user -u portfolio-worker   -xe"
   [[ "$FRONTEND_STATUS" != "active" ]] && echo "   journalctl --user -u portfolio-frontend -xe"
   exit 1
 fi
