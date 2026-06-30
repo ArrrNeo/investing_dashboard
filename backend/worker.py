@@ -337,12 +337,13 @@ def job_market_data():
 def _refresh_market_data(ticker: str, db):
     data = polygon.get_aggs(ticker)    # returns list of bars or None
     details = polygon.get_details(ticker)  # returns dict or None
+    prev_close = polygon.get_prev_close(ticker)  # explicit previous trading day close
 
     # Use the current price from positions_cache for derive_enrichment
     pos_row = db.query(PositionCache).filter(PositionCache.ticker == ticker).first()
     current_price = pos_row.price if pos_row else 0.0
 
-    en = polygon.derive_enrichment(ticker, current_price, data or [], details or {})
+    en = polygon.derive_enrichment(ticker, current_price, data or [], details or {}, prev_close=prev_close)
 
     existing = db.get(TickerMarketData, ticker)
     if existing:

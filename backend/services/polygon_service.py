@@ -23,6 +23,7 @@ from cache.cache_manager import CacheManager
 _CACHE_DIR = Path(__file__).parent.parent / "cache" / "polygon"
 _AGG_TTL = 24 * 3600   # 24 hours — RSI/52wk are end-of-day metrics
 _DETAIL_TTL = 24 * 3600  # 24 hours
+_PREV_TTL = 6 * 3600    # 6 hours — previous-day close, refresh intraday
 _RATE_INTERVAL = 12.5   # seconds between calls (≤ 5/min)
 
 
@@ -118,6 +119,30 @@ class PolygonService:
         self._mem_set(key, result, _DETAIL_TTL)
         return result
 
+    def get_prev_close(self, ticker: str) -> float | None:
+        """Fetch previous completed trading day's closing price via /prev endpoint.
+        More reliable than closes[-1] from aggs which can be misaligned with cache TTL."""
+        key = f"prev_{ticker}"
+        hit = self._mem_get(key)
+        if hit is not None:
+            return hit
+        cached = self._cache.get(key, _PREV_TTL)
+        if cached is not None:
+            self._mem_set(key, cached, _PREV_TTL)
+            return cached
+        try:
+            data = self._get(f"/v2/aggs/ticker/{ticker}/prev", {"adjusted": "true"})
+            results = data.get("results")
+            if results and len(results) > 0:
+                close = results[0].get("c")
+                if close:
+                    self._cache.set(key, close)
+                    self._mem_set(key, close, _PREV_TTL)
+                    return float(close)
+        except Exception as e:
+            print(f"[polygon] prev_close fetch failed {ticker}: {e}")
+        return None
+
     def is_cached(self, ticker: str) -> bool:
         """True if both aggs and details are cached (memory or disk)."""
         return (
@@ -130,8 +155,10 @@ class PolygonService:
     # ------------------------------------------------------------------ #
 
     @staticmethod
-    def derive_enrichment(ticker: str, current_price: float, aggs: list[dict], details: dict) -> dict:
-        """Compute all enrichment fields from raw cached data. No API calls."""
+    def derive_enrichment(ticker: str, current_price: float, aggs: list[dict], details: dict, prev_close: float | None = None) -> dict:
+        """Compute all enrichment fields from raw cached data. No API calls.
+        prev_close should come from the /prev endpoint (explicitly previous trading day),
+        not closes[-1] which can be misaligned when the aggs cache spans today's open bar."""
         out: dict = {}
 
         if aggs:
@@ -140,10 +167,11 @@ class PolygonService:
             lows   = [b["l"] for b in aggs if b.get("l") is not None]
 
             if closes:
-                prev_close = closes[-1]
-                out["prev_close"] = round(prev_close, 4)
-                if prev_close > 0:
-                    out["day_change_pct"] = round((current_price - prev_close) / prev_close * 100, 2)
+                # Use explicit prev_close from /prev endpoint; fall back to closes[-1]
+                pc = prev_close if prev_close and prev_close > 0 else closes[-1]
+                out["prev_close"] = round(pc, 4)
+                if pc > 0:
+                    out["day_change_pct"] = round((current_price - pc) / pc * 100, 2)
 
             out["week_52_high"] = round(max(highs), 4) if highs else None
             out["week_52_low"]  = round(min(lows),  4) if lows  else None
