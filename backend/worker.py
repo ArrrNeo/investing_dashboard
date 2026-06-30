@@ -322,11 +322,20 @@ def job_market_data():
     log.info("market_data: starting")
     db = SessionLocal()
     try:
-        tickers = _held_tickers(db)
+        tickers = sorted(_held_tickers(db))
         log.info(f"market_data: {len(tickers)} tickers to refresh")
-        for ticker in sorted(tickers):
+        # Pre-fetch all prev closes in one pass so the rate-limit gaps are shared
+        # across the batch rather than incurred again inside _refresh_market_data.
+        prev_closes: dict[str, float | None] = {}
+        for ticker in tickers:
             try:
-                _refresh_market_data(ticker, db)
+                prev_closes[ticker] = polygon.get_prev_close(ticker)
+            except Exception as e:
+                log.warning(f"market_data: prev_close fetch failed {ticker}: {e}")
+                prev_closes[ticker] = None
+        for ticker in tickers:
+            try:
+                _refresh_market_data(ticker, db, prev_close=prev_closes.get(ticker))
             except Exception as e:
                 log.error(f"market_data: {ticker} failed: {e}")
     finally:
@@ -334,10 +343,11 @@ def job_market_data():
     log.info("market_data: done")
 
 
-def _refresh_market_data(ticker: str, db):
+def _refresh_market_data(ticker: str, db, prev_close: float | None = None):
     data = polygon.get_aggs(ticker)    # returns list of bars or None
     details = polygon.get_details(ticker)  # returns dict or None
-    prev_close = polygon.get_prev_close(ticker)  # explicit previous trading day close
+    if prev_close is None:
+        prev_close = polygon.get_prev_close(ticker)  # explicit previous trading day close
 
     # Use the current price from positions_cache for derive_enrichment
     pos_row = db.query(PositionCache).filter(PositionCache.ticker == ticker).first()
