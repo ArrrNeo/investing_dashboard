@@ -119,6 +119,40 @@ class PolygonService:
         self._mem_set(key, result, _DETAIL_TTL)
         return result
 
+    def get_recent_split(self, ticker: str) -> float | None:
+        """Return the split ratio (split_to / split_from) if a split executed within
+        the last 14 days, else None. Cached 24h — splits don't change once executed."""
+        key = f"split_{ticker}"
+        hit = self._mem_get(key)
+        if hit is not None:
+            return hit if hit != 0 else None
+        cached = self._cache.get(key, 24 * 3600)
+        if cached is not None:
+            self._mem_set(key, cached, 24 * 3600)
+            return cached if cached != 0 else None
+        try:
+            from datetime import date, timedelta
+            cutoff = (date.today() - timedelta(days=14)).isoformat()
+            data = self._get("/v3/reference/splits", {
+                "ticker": ticker,
+                "execution_date.gte": cutoff,
+                "limit": 5,
+            })
+            results = data.get("results") or []
+            ratio: float = 0
+            if results:
+                r = results[-1]  # most recent split
+                split_from = r.get("split_from", 1)
+                split_to   = r.get("split_to",   1)
+                if split_from and split_from > 0:
+                    ratio = split_to / split_from
+            self._cache.set(key, ratio)
+            self._mem_set(key, ratio, 24 * 3600)
+            return ratio if ratio and ratio != 1 else None
+        except Exception as e:
+            print(f"[polygon] splits fetch failed {ticker}: {e}")
+            return None
+
     def get_prev_close(self, ticker: str) -> float | None:
         """Fetch previous completed trading day's closing price via /prev endpoint.
         More reliable than closes[-1] from aggs which can be misaligned with cache TTL."""
@@ -155,7 +189,7 @@ class PolygonService:
     # ------------------------------------------------------------------ #
 
     @staticmethod
-    def derive_enrichment(ticker: str, current_price: float, aggs: list[dict], details: dict, prev_close: float | None = None) -> dict:
+    def derive_enrichment(ticker: str, current_price: float, aggs: list[dict], details: dict, prev_close: float | None = None, split_ratio: float | None = None) -> dict:
         """Compute all enrichment fields from raw cached data. No API calls.
         prev_close should come from the /prev endpoint (explicitly previous trading day),
         not closes[-1] which can be misaligned when the aggs cache spans today's open bar."""
@@ -170,16 +204,10 @@ class PolygonService:
                 # Use explicit prev_close from /prev endpoint; fall back to closes[-1]
                 pc = prev_close if prev_close and prev_close > 0 else closes[-1]
 
-                # Detect stock splits: Polygon /prev lags behind broker post-split price.
-                # If current_price / pc is close to a common split ratio, adjust pc.
-                # Tolerates ±2% around each ratio to account for intraday movement.
-                if pc > 0 and current_price > 0:
-                    ratio = current_price / pc
-                    for split in [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 10.0,
-                                  1/1.5, 0.5, 1/2.5, 1/3.0, 1/3.5, 0.25, 0.2]:
-                        if abs(ratio / split - 1) < 0.02:
-                            pc = pc * split  # adjust pre-split close to post-split terms
-                            break
+                # If a split executed recently, Polygon /prev still returns the pre-split
+                # close. Multiply by the authoritative split ratio from the splits API.
+                if split_ratio and split_ratio > 0 and pc > 0:
+                    pc = pc * split_ratio
 
                 out["prev_close"] = round(pc, 4)
                 if pc > 0 and current_price > 0:

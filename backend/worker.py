@@ -324,18 +324,26 @@ def job_market_data():
     try:
         tickers = sorted(_held_tickers(db))
         log.info(f"market_data: {len(tickers)} tickers to refresh")
-        # Pre-fetch all prev closes in one pass so the rate-limit gaps are shared
-        # across the batch rather than incurred again inside _refresh_market_data.
+        # Pre-fetch all prev closes and split ratios in one pass so rate-limit gaps
+        # are shared across the batch rather than incurred inside _refresh_market_data.
         prev_closes: dict[str, float | None] = {}
+        split_ratios: dict[str, float | None] = {}
         for ticker in tickers:
             try:
                 prev_closes[ticker] = polygon.get_prev_close(ticker)
             except Exception as e:
                 log.warning(f"market_data: prev_close fetch failed {ticker}: {e}")
                 prev_closes[ticker] = None
+            try:
+                split_ratios[ticker] = polygon.get_recent_split(ticker)
+                if split_ratios[ticker]:
+                    log.info(f"market_data: {ticker} recent split ratio={split_ratios[ticker]:.4f}")
+            except Exception as e:
+                log.warning(f"market_data: split fetch failed {ticker}: {e}")
+                split_ratios[ticker] = None
         for ticker in tickers:
             try:
-                _refresh_market_data(ticker, db, prev_close=prev_closes.get(ticker))
+                _refresh_market_data(ticker, db, prev_close=prev_closes.get(ticker), split_ratio=split_ratios.get(ticker))
             except Exception as e:
                 log.error(f"market_data: {ticker} failed: {e}")
     finally:
@@ -343,17 +351,19 @@ def job_market_data():
     log.info("market_data: done")
 
 
-def _refresh_market_data(ticker: str, db, prev_close: float | None = None):
+def _refresh_market_data(ticker: str, db, prev_close: float | None = None, split_ratio: float | None = None):
     data = polygon.get_aggs(ticker)    # returns list of bars or None
     details = polygon.get_details(ticker)  # returns dict or None
     if prev_close is None:
-        prev_close = polygon.get_prev_close(ticker)  # explicit previous trading day close
+        prev_close = polygon.get_prev_close(ticker)
+    if split_ratio is None:
+        split_ratio = polygon.get_recent_split(ticker)
 
     # Use the current price from positions_cache for derive_enrichment
     pos_row = db.query(PositionCache).filter(PositionCache.ticker == ticker).first()
     current_price = pos_row.price if pos_row else 0.0
 
-    en = polygon.derive_enrichment(ticker, current_price, data or [], details or {}, prev_close=prev_close)
+    en = polygon.derive_enrichment(ticker, current_price, data or [], details or {}, prev_close=prev_close, split_ratio=split_ratio)
 
     existing = db.get(TickerMarketData, ticker)
     if existing:
