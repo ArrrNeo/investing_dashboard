@@ -170,8 +170,14 @@ class PolygonService:
                 # Use explicit prev_close from /prev endpoint; fall back to closes[-1]
                 pc = prev_close if prev_close and prev_close > 0 else closes[-1]
                 out["prev_close"] = round(pc, 4)
-                if pc > 0:
-                    out["day_change_pct"] = round((current_price - pc) / pc * 100, 2)
+                if pc > 0 and current_price > 0:
+                    chg = (current_price - pc) / pc * 100
+                    # Suppress if >±50%: almost certainly a stock split or bad data
+                    # (e.g. SnapTrade gives post-split price, Polygon prev still pre-split)
+                    if abs(chg) <= 50:
+                        out["day_change_pct"] = round(chg, 2)
+                    else:
+                        out["prev_close"] = None  # don't show prev_close either — it's misleading
 
             out["week_52_high"] = round(max(highs), 4) if highs else None
             out["week_52_low"]  = round(min(lows),  4) if lows  else None
