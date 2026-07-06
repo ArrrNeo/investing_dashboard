@@ -169,15 +169,21 @@ class PolygonService:
             if closes:
                 # Use explicit prev_close from /prev endpoint; fall back to closes[-1]
                 pc = prev_close if prev_close and prev_close > 0 else closes[-1]
+
+                # Detect stock splits: Polygon /prev lags behind broker post-split price.
+                # If current_price / pc is close to a common split ratio, adjust pc.
+                # Tolerates ±2% around each ratio to account for intraday movement.
+                if pc > 0 and current_price > 0:
+                    ratio = current_price / pc
+                    for split in [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 10.0,
+                                  1/1.5, 0.5, 1/2.5, 1/3.0, 1/3.5, 0.25, 0.2]:
+                        if abs(ratio / split - 1) < 0.02:
+                            pc = pc * split  # adjust pre-split close to post-split terms
+                            break
+
                 out["prev_close"] = round(pc, 4)
                 if pc > 0 and current_price > 0:
-                    chg = (current_price - pc) / pc * 100
-                    # Suppress if >±50%: almost certainly a stock split or bad data
-                    # (e.g. SnapTrade gives post-split price, Polygon prev still pre-split)
-                    if abs(chg) <= 50:
-                        out["day_change_pct"] = round(chg, 2)
-                    else:
-                        out["prev_close"] = None  # don't show prev_close either — it's misleading
+                    out["day_change_pct"] = round((current_price - pc) / pc * 100, 2)
 
             out["week_52_high"] = round(max(highs), 4) if highs else None
             out["week_52_low"]  = round(min(lows),  4) if lows  else None
