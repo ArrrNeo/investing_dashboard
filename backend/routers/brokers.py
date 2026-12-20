@@ -31,6 +31,8 @@ def connect_broker(
             user_id=current_user.snaptrade_user_id,
             user_secret=user_secret,
             broker=body.broker,
+            connection_type=body.connection_type,
+            reconnect=body.reconnect,
         )
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
@@ -65,19 +67,28 @@ def sync_connections(
 
     for auth in authorizations:
         auth_id = auth["id"]
-        broker_name = auth.get("brokerage", {}).get("name") or auth.get("brokerageName", "Unknown")
-        broker_slug = auth.get("brokerage", {}).get("slug") or auth.get("brokerageSlug", broker_name.upper())
+        brokerage = auth.get("brokerage") or {}
+        broker_name = brokerage.get("name") or auth.get("brokerageName", "Unknown")
+        broker_slug = brokerage.get("slug") or auth.get("brokerageSlug", broker_name.upper())
+        conn_type = (auth.get("type") or "read").lower()
+        allows_trading = bool(brokerage.get("allows_trading", False))
+        status = "disabled" if auth.get("disabled") else "active"
 
         if auth_id in existing:
-            existing[auth_id].status = "active"
+            existing[auth_id].status = status
             existing[auth_id].broker_name = broker_name
+            existing[auth_id].broker_slug = broker_slug
+            existing[auth_id].connection_type = conn_type
+            existing[auth_id].allows_trading = allows_trading
         else:
             db.add(BrokerConnection(
                 user_id=current_user.id,
                 authorization_id=auth_id,
                 broker_slug=broker_slug,
                 broker_name=broker_name,
-                status="active",
+                status=status,
+                connection_type=conn_type,
+                allows_trading=allows_trading,
             ))
 
     db.commit()

@@ -11,6 +11,7 @@ from models.orm_models import (
 from models.schemas import Position, PortfolioResponse
 from services.auth_service import get_current_user, decrypt_secret
 from services.snaptrade_service import snaptrade
+from services.trading_service import get_user_accounts_map, _infer_broker_from_name
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 
@@ -169,8 +170,10 @@ def _cache_rows_to_positions(
     fundamentals: dict[str, TickerFundamentals],
     notes: dict,
     assignments: dict,
+    broker_by_account: dict[str, str] | None = None,
 ) -> list[Position]:
     positions = []
+    broker_map = broker_by_account or {}
     for row in rows:
         t = row.ticker
         md = market.get(t)
@@ -179,18 +182,37 @@ def _cache_rows_to_positions(
         note = notes.get((t, row.account_id)) or notes.get((t, None))
         pg   = assignments.get(t)
 
+        # Price / market value / P&L: prefer the yfinance market price (single source) over
+        # the per-account broker price, which can be stale for a given account (e.g. MU
+        # reported $1,133.99 in one account while the real price was ~$894). Only for
+        # stocks/ETFs — options and cash keep their broker price.
+        price = row.price
+        market_value = row.market_value
+        unrealized_pnl = row.unrealized_pnl
+        unrealized_pnl_pct = row.unrealized_pnl_pct
+        if (md and md.market_price and md.market_price > 0
+                and row.asset_type not in ("option", "cash")):
+            price = md.market_price
+            market_value = round(price * row.units, 4)
+            unrealized_pnl = round((price - row.cost_basis) * row.units, 2)
+            unrealized_pnl_pct = (
+                round((price - row.cost_basis) / row.cost_basis * 100, 2)
+                if row.cost_basis else 0.0
+            )
+
         pos = Position(
             ticker=t,
             description=row.description or t,
             asset_type=row.asset_type,
             units=row.units,
-            price=row.price,
-            market_value=row.market_value,
+            price=price,
+            market_value=market_value,
             average_purchase_price=row.cost_basis,
-            unrealized_pnl=row.unrealized_pnl,
-            unrealized_pnl_pct=row.unrealized_pnl_pct,
+            unrealized_pnl=unrealized_pnl,
+            unrealized_pnl_pct=unrealized_pnl_pct,
             account_id=row.account_id,
             account_name=row.account_name,
+            broker_name=broker_map.get(row.account_id) or _infer_broker_from_name(row.account_name),
             option_type=row.option_type,
             strike_price=row.strike_price,
             expiry_date=row.expiry_date,
@@ -200,6 +222,8 @@ def _cache_rows_to_positions(
             week_52_high=md.week_52_high if md else None,
             week_52_low=md.week_52_low if md else None,
             prev_close=md.prev_close if (md and row.asset_type != "option") else None,
+            # day_change_pct comes from yfinance (single source, self-consistent, same for
+            # every account) via job_quotes — see services/yfinance_service.get_quotes.
             day_change_pct=md.day_change_pct if (md and row.asset_type != "option") else None,
             one_week_change=md.one_week_change if md else None,
             one_month_change=md.one_month_change if md else None,
@@ -249,12 +273,16 @@ def _build_response(
     account_id: str,
     account_name: str,
     cache_rows: list[PositionCache],
-    user_id: str,
+    user: AppUser,
     db: Session,
 ) -> PortfolioResponse:
     tickers = {r.ticker for r in cache_rows if r.asset_type not in ("cash",)}
-    market, details, fundamentals, notes, assignments = _load_enrichment(tickers, user_id, db)
-    positions = _cache_rows_to_positions(cache_rows, market, details, fundamentals, notes, assignments)
+    market, details, fundamentals, notes, assignments = _load_enrichment(tickers, user.id, db)
+    acct_map = get_user_accounts_map(user, db)
+    broker_by_account = {aid: meta["broker_name"] for aid, meta in acct_map.items()}
+    positions = _cache_rows_to_positions(
+        cache_rows, market, details, fundamentals, notes, assignments, broker_by_account
+    )
 
     data_as_of = min((r.fetched_at for r in cache_rows), default=datetime.now(timezone.utc))
     if data_as_of.tzinfo is None:
@@ -294,7 +322,7 @@ def get_portfolio(
         ).all()
 
     account_name = rows[0].account_name if rows else account_id
-    return _build_response(account_id, account_name, rows, current_user.id, db)
+    return _build_response(account_id, account_name, rows, current_user, db)
 
 
 @router.get("/ALL/accounts", response_model=PortfolioResponse)
@@ -312,4 +340,4 @@ def get_all_portfolios(
             PositionCache.user_id == current_user.id,
         ).all()
 
-    return _build_response("ALL", "All Accounts", rows, current_user.id, db)
+    return _build_response("ALL", "All Accounts", rows, current_user, db)

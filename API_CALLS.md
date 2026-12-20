@@ -17,7 +17,11 @@ All external API calls made per user session, their trigger conditions, cache li
 | Get positions | `account_information.get_all_account_positions` | `GET /api/portfolio/{account_id}` | 5 min (open) / 60 min (closed) | File cache: `cache/positions/` | Returns `{results: [{instrument, units, price, cost_basis}]}` |
 | Get cash balance | `account_information.get_user_account_balance` | Same as get positions | Same as positions | Stored alongside positions cache | Finds `currency.code == "USD"`, returns `cash` field |
 | Get account activities | `account_information.get_account_activities` | `GET /api/orders/trade-stats` (foreground on first call; background incremental after) | Foreground: once ever per account. Background: at most once per 60 min per account | SQLite `account_activities` table (permanent) | Auto-paginated with `offset`; fetches from `2020-01-01` on first sync, from `MAX(trade_date) − 1 day` on incremental |
-| Get orders | `account_information.get_user_account_orders` | `GET /api/orders/{account_id}` | Per request | None | Capped ~92 records by Robinhood; used only for the orders page, not trade-stats |
+| Get orders | `account_information.get_user_account_orders` | `GET /api/trading/orders/open` (active accounts only) | On demand (Trading Desk) | None | Fetches open working orders; skipped for disabled connections |
+| Live equity quote | `trading.get_user_account_quotes` | `GET /api/trading/quote/{symbol}` & order preview | On demand (Order Ticket) | None | Prioritized SnapTrade → yfinance → DB cache fallback |
+| Symbol search | `reference_data.symbol_search_user_account` | Live `POST /api/trading/orders` | Per live order | None | Resolves ticker to `universal_symbol_id` before live placement |
+| Place equity order | `trading.place_force_order` | Live `POST /api/trading/orders` (only when `dry_run_mode=False`) | User confirmed | None | Market / Limit / Stop / StopLimit; DAY / GTC; REGULAR / EXTENDED |
+| Cancel / Replace order | `trading.cancel_order`, `trading.replace_order` | `DELETE`/`PUT /api/trading/orders/{account_id}/{order_id}` | User triggered | None | Live brokerage orders only (`DRY-*` handled locally in DB) |
 
 ### Derived calculations (SnapTrade data)
 
@@ -134,4 +138,7 @@ Subsequent loads (within cache TTL, same day):
 | `account_activities` | `activity_service.sync_account` | `activity_service.query_trade_stats` | Permanent; upsert by SnapTrade activity ID |
 | `groups` / `position_groups` | Groups CRUD endpoints | Portfolio enrichment | Permanent until user deletes |
 | `notes` | Notes CRUD endpoints | Portfolio enrichment | Permanent until user deletes |
-| `historical_snapshots` | APScheduler daily job (future) | Historical chart endpoint | Permanent |
+| `historical_snapshots` | APScheduler daily job (16:30 ET) | Historical chart endpoint | Permanent |
+| `trading_settings` | `PUT /api/trading/settings` | `trading_service` guardrails & UI | Per-user; `dry_run_mode=True` by default |
+| `dry_run_orders` | `trading_service` (place/replace/cancel in dry-run) | `GET /api/trading/orders/open` | Permanent; enables full simulated order testing |
+| `order_audit_log` | `trading_service` (all place/replace/cancel/rejected events) | `GET /api/trading/audit` | Immutable audit history |

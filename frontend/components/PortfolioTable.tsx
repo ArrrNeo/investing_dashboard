@@ -6,6 +6,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Position, Group, TickerTradeStats } from "@/lib/types";
 import { useHideAmounts, HIDDEN } from "@/lib/hideAmounts";
+import { BrokerBadge } from "./BrokerBadge";
+import type { TradePreset } from "./TradeModal";
 
 interface Props {
   positions: Position[];
@@ -13,6 +15,7 @@ interface Props {
   groups?: Group[];
   tradeStats?: Record<string, TickerTradeStats>;
   tradeN?: number;
+  onTrade?: (preset: TradePreset) => void;
 }
 
 type SortKey = keyof Position;
@@ -219,6 +222,7 @@ function GroupCell({ pos, groups, onChanged }: { pos: Position; groups: Group[];
 const ALL_COLUMNS = [
   { key: "ticker",       label: "Ticker",      default: true,  always: true  as const },
   { key: "asset_type",   label: "Type",        default: true,  always: false as const },
+  { key: "broker_name",  label: "Broker",      default: true,  always: false as const },
   { key: "account_name", label: "Account",     default: false, always: false as const },
   { key: "units",        label: "Units",       default: true,  always: false as const },
   { key: "price",        label: "Price",       default: true,  always: false as const },
@@ -239,6 +243,7 @@ const ALL_COLUMNS = [
   { key: "last_n_sells",     label: "Sells",      default: false, always: false as const },
   { key: "group_name",       label: "Group",      default: true,  always: false as const },
   { key: "note",             label: "Note",       default: false, always: false as const },
+  { key: "trade",            label: "Trade",      default: true,  always: false as const },
 ] as const;
 
 type ColKey = typeof ALL_COLUMNS[number]["key"];
@@ -246,7 +251,7 @@ type ColKey = typeof ALL_COLUMNS[number]["key"];
 // ── Position row (shared by flat and grouped views) ──────────────────────────
 
 function PositionRow({
-  pos, col, groups, invalidate, indent, tradeStats, tradeN = 5, totalValue = 0,
+  pos, col, groups, invalidate, indent, tradeStats, tradeN = 5, totalValue = 0, onTrade,
 }: {
   pos: Position;
   col: (k: ColKey) => boolean;
@@ -256,6 +261,7 @@ function PositionRow({
   tradeStats?: Record<string, TickerTradeStats>;
   tradeN?: number;
   totalValue?: number;
+  onTrade?: (preset: TradePreset) => void;
 }) {
   const { hide } = useHideAmounts();
   return (
@@ -275,6 +281,7 @@ function PositionRow({
         </div>
       </td>
       {col("asset_type")   && <td className="px-3 py-2"><TypeBadge type={pos.asset_type} /></td>}
+      {col("broker_name")  && <td className="px-3 py-2"><BrokerBadge broker={pos.broker_name} compact /></td>}
       {col("account_name") && <td className="px-3 py-2 text-xs text-gray-400">{pos.account_name}</td>}
       {col("units")        && <td className="px-3 py-2 tabular-nums">{hide ? HIDDEN : units(pos.units)}</td>}
       {col("price")        && <td className="px-3 py-2 tabular-nums">{hide ? HIDDEN : usd(pos.price)}</td>}
@@ -338,6 +345,44 @@ function PositionRow({
       {col("note") && (
         <td className="px-3 py-2 min-w-[140px]">
           <NoteCell pos={pos} onSaved={invalidate} />
+        </td>
+      )}
+      {col("trade") && (
+        <td className="px-3 py-2 whitespace-nowrap">
+          {onTrade && pos.asset_type !== "option" && pos.asset_type !== "cash" && pos.asset_type !== "crypto" ? (
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() =>
+                  onTrade({
+                    accountId: pos.account_id,
+                    symbol: pos.ticker,
+                    side: "BUY",
+                    heldUnits: pos.units,
+                    currentPrice: pos.price,
+                  })
+                }
+                className="rounded border border-emerald-800/70 bg-emerald-950/50 px-2 py-0.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-900/60"
+              >
+                Buy
+              </button>
+              <button
+                onClick={() =>
+                  onTrade({
+                    accountId: pos.account_id,
+                    symbol: pos.ticker,
+                    side: "SELL",
+                    heldUnits: pos.units,
+                    currentPrice: pos.price,
+                  })
+                }
+                className="rounded border border-red-800/70 bg-red-950/50 px-2 py-0.5 text-[11px] font-semibold text-red-300 hover:bg-red-900/60"
+              >
+                Sell
+              </button>
+            </div>
+          ) : (
+            <span className="text-xs text-gray-600">—</span>
+          )}
         </td>
       )}
     </tr>
@@ -454,6 +499,7 @@ function SpreadRow({
         <div className="max-w-[200px] truncate text-xs text-gray-400">{spreadLabel(legs)}</div>
       </td>
       {col("asset_type")   && <td className="px-3 py-2"><TypeBadge type="spread" /></td>}
+      {col("broker_name")  && <td className="px-3 py-2"><BrokerBadge broker={legs[0].broker_name} compact /></td>}
       {col("account_name") && <td className="px-3 py-2 text-xs text-gray-400">{legs[0].account_name}</td>}
       {col("units")        && <td className="px-3 py-2 tabular-nums text-gray-500">—</td>}
       {col("price")        && <td className="px-3 py-2 tabular-nums text-gray-500">—</td>}
@@ -497,6 +543,7 @@ function SpreadRow({
       {col("last_n_sells")     && <td className="px-3 py-2 text-gray-500">—</td>}
       {col("group_name")       && <td className="px-3 py-2 text-gray-500">—</td>}
       {col("note")             && <td className="px-3 py-2 text-gray-500">—</td>}
+      {col("trade")            && <td className="px-3 py-2 text-gray-500">—</td>}
     </tr>
   );
 }
@@ -505,7 +552,7 @@ function SpreadRow({
 
 function GroupedRows({
   sorted, groups, totalValue, collapsed, onToggle, col, invalidate, tradeStats, tradeN = 5,
-  expandedSpreads, onToggleSpread,
+  expandedSpreads, onToggleSpread, onTrade,
 }: {
   sorted: Position[];
   groups: Group[];
@@ -518,6 +565,7 @@ function GroupedRows({
   tradeN?: number;
   expandedSpreads: Set<string>;
   onToggleSpread: (key: string) => void;
+  onTrade?: (preset: TradePreset) => void;
 }) {
   const { hide } = useHideAmounts();
   // Build map: group_id → positions (preserves sorted order)
@@ -536,6 +584,7 @@ function GroupedRows({
   // Column span count (for empty cells in group header)
   const colCount = 1
     + (col("asset_type") ? 1 : 0)
+    + (col("broker_name") ? 1 : 0)
     + (col("account_name") ? 1 : 0)
     + (col("units") ? 1 : 0)
     + (col("price") ? 1 : 0)
@@ -555,7 +604,8 @@ function GroupedRows({
     + (col("last_n_buys") ? 1 : 0)
     + (col("last_n_sells") ? 1 : 0)
     + (col("group_name") ? 1 : 0)
-    + (col("note") ? 1 : 0);
+    + (col("note") ? 1 : 0)
+    + (col("trade") ? 1 : 0);
 
   const rows: React.ReactNode[] = [];
 
@@ -582,6 +632,7 @@ function GroupedRows({
         <td className="px-3 py-2.5" colSpan={
           1
           + (col("asset_type") ? 1 : 0)
+          + (col("broker_name") ? 1 : 0)
           + (col("account_name") ? 1 : 0)
           + (col("units") ? 1 : 0)
           + (col("price") ? 1 : 0)
@@ -615,6 +666,7 @@ function GroupedRows({
             - (col("market_value") ? 1 : 0)
             - (col("unrealized_pnl") ? 1 : 0)
             - (col("asset_type") ? 1 : 0)
+            - (col("broker_name") ? 1 : 0)
             - (col("account_name") ? 1 : 0)
             - (col("units") ? 1 : 0)
             - (col("price") ? 1 : 0)
@@ -633,9 +685,9 @@ function GroupedRows({
         if (item.kind === "spread_header") {
           rows.push(<SpreadRow key={item.spreadKey} legs={item.legs} spreadKey={item.spreadKey} expanded={item.expanded} onToggle={onToggleSpread} col={col} totalValue={totalValue} />);
         } else if (item.kind === "spread_leg") {
-          rows.push(<PositionRow key={`leg-${item.pos.ticker}-${item.pos.strike_price}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} />);
+          rows.push(<PositionRow key={`leg-${item.pos.ticker}-${item.pos.strike_price}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} onTrade={onTrade} />);
         } else {
-          rows.push(<PositionRow key={`${groupId}-${item.pos.ticker}-${item.pos.account_id}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} />);
+          rows.push(<PositionRow key={`${groupId}-${item.pos.ticker}-${item.pos.account_id}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} onTrade={onTrade} />);
         }
       });
     }
@@ -660,6 +712,7 @@ function GroupedRows({
         <td className="px-3 py-2.5" colSpan={
           1
           + (col("asset_type") ? 1 : 0)
+          + (col("broker_name") ? 1 : 0)
           + (col("account_name") ? 1 : 0)
           + (col("units") ? 1 : 0)
           + (col("price") ? 1 : 0)
@@ -687,6 +740,7 @@ function GroupedRows({
             - (col("market_value") ? 1 : 0)
             - (col("unrealized_pnl") ? 1 : 0)
             - (col("asset_type") ? 1 : 0)
+            - (col("broker_name") ? 1 : 0)
             - (col("account_name") ? 1 : 0)
             - (col("units") ? 1 : 0)
             - (col("price") ? 1 : 0)
@@ -705,9 +759,9 @@ function GroupedRows({
         if (item.kind === "spread_header") {
           rows.push(<SpreadRow key={item.spreadKey} legs={item.legs} spreadKey={item.spreadKey} expanded={item.expanded} onToggle={onToggleSpread} col={col} totalValue={totalValue} />);
         } else if (item.kind === "spread_leg") {
-          rows.push(<PositionRow key={`leg-${item.pos.ticker}-${item.pos.strike_price}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} />);
+          rows.push(<PositionRow key={`leg-${item.pos.ticker}-${item.pos.strike_price}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} onTrade={onTrade} />);
         } else {
-          rows.push(<PositionRow key={`ungrouped-${item.pos.ticker}-${item.pos.account_id}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} />);
+          rows.push(<PositionRow key={`ungrouped-${item.pos.ticker}-${item.pos.account_id}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} onTrade={onTrade} />);
         }
       });
     }
@@ -722,7 +776,7 @@ function GroupedRows({
 
 // ── Main component ───────────────────────────────────────────────────────────
 
-export function PortfolioTable({ positions, showAccount = false, groups = [], tradeStats, tradeN = 5 }: Props) {
+export function PortfolioTable({ positions, showAccount = false, groups = [], tradeStats, tradeN = 5, onTrade }: Props) {
   const qc = useQueryClient();
   const invalidate = () => qc.invalidateQueries({ queryKey: ["portfolio"] });
   const { hide } = useHideAmounts();
@@ -939,6 +993,7 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
             <tr>
               <Th label="Ticker" k="ticker" />
               {col("asset_type")   && <Th label="Type" k="asset_type" />}
+              {col("broker_name")  && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Broker</th>}
               {col("account_name") && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Account</th>}
               {col("units")        && <Th label="Units" k="units" />}
               {col("price")        && <Th label="Price" k="price" />}
@@ -959,6 +1014,7 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
               {col("last_n_sells") && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Last {tradeN} Sells</th>}
               {col("group_name") && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Group</th>}
               {col("note")       && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 min-w-[140px]">Note</th>}
+              {col("trade")      && <th className="px-3 py-2 text-left text-xs font-medium text-gray-400">Trade</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-800">
@@ -975,6 +1031,7 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
                   tradeN={tradeN}
                   expandedSpreads={expandedSpreads}
                   onToggleSpread={toggleSpread}
+                  onTrade={onTrade}
                 />
               : <>
                   {displayList.map((item, i) => {
@@ -982,12 +1039,12 @@ export function PortfolioTable({ positions, showAccount = false, groups = [], tr
                       return <SpreadRow key={item.spreadKey} legs={item.legs} spreadKey={item.spreadKey} expanded={item.expanded} onToggle={toggleSpread} col={col} totalValue={totalValue} />;
                     }
                     if (item.kind === "spread_leg") {
-                      return <PositionRow key={`leg-${item.pos.ticker}-${item.pos.strike_price}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} />;
+                      return <PositionRow key={`leg-${item.pos.ticker}-${item.pos.strike_price}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} onTrade={onTrade} />;
                     }
-                    return <PositionRow key={`${item.pos.ticker}-${item.pos.account_id}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent={false} tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} />;
+                    return <PositionRow key={`${item.pos.ticker}-${item.pos.account_id}-${i}`} pos={item.pos} col={col} groups={groups} invalidate={invalidate} indent={false} tradeStats={tradeStats} tradeN={tradeN} totalValue={totalValue} onTrade={onTrade} />;
                   })}
                   {displayList.length === 0 && (
-                    <tr><td colSpan={20} className="px-3 py-10 text-center text-gray-500">No positions found</td></tr>
+                    <tr><td colSpan={22} className="px-3 py-10 text-center text-gray-500">No positions found</td></tr>
                   )}
                 </>
             }

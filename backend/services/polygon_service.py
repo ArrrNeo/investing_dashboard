@@ -201,17 +201,25 @@ class PolygonService:
             lows   = [b["l"] for b in aggs if b.get("l") is not None]
 
             if closes:
-                # Use explicit prev_close from /prev endpoint; fall back to closes[-1]
-                pc = prev_close if prev_close and prev_close > 0 else closes[-1]
+                # Previous close = the most recent OFFICIAL daily close from Polygon.
+                # On the free tier, aggs never include a bar for the current (in-progress)
+                # session, so closes[-1] is always the last completed trading day — which
+                # is exactly the "previous close" we want to measure day change against.
+                # The /prev endpoint was found to be unreliable (returns values that don't
+                # even appear in the daily bars, e.g. NBIS), so aggs is the source of truth.
+                # `prev_close` (from /prev) is now only a last-resort fallback.
+                pc = closes[-1] if closes[-1] and closes[-1] > 0 else (prev_close or 0)
 
-                # If a split executed recently, Polygon /prev still returns the pre-split
-                # close. Multiply by the authoritative split ratio from the splits API.
+                # Safety net for a split that executed within the aggs window but hasn't
+                # been reflected yet: scale by the authoritative ratio from the splits API.
                 if split_ratio and split_ratio > 0 and pc > 0:
                     pc = pc * split_ratio
 
                 out["prev_close"] = round(pc, 4)
-                if pc > 0 and current_price > 0:
-                    out["day_change_pct"] = round((current_price - pc) / pc * 100, 2)
+                # NOTE: day_change_pct is intentionally NOT computed here. It is derived at
+                # read time in routers/portfolio.py from the live broker price so it stays
+                # fresh and is consistent across accounts. Computing it here (once/day
+                # against a stale snapshot price) was the long-standing day-change bug.
 
             out["week_52_high"] = round(max(highs), 4) if highs else None
             out["week_52_low"]  = round(min(lows),  4) if lows  else None

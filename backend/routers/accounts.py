@@ -1,7 +1,9 @@
 import threading
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
-from models.orm_models import AppUser
+from sqlalchemy.orm import Session
+from models.database import get_db
+from models.orm_models import AppUser, BrokerConnection
 from models.schemas import AccountSummary
 from services.auth_service import get_current_user, decrypt_secret
 from services.snaptrade_service import snaptrade
@@ -37,6 +39,9 @@ def _do_refresh(cache_key: str, user_id: str, user_secret: str) -> None:
                 total_value=total,
                 cash_value=cash,
                 authorization_id=acct.get("authorization_id", ""),
+                connection_type=acct.get("connection_type", "read"),
+                tradable=bool(acct.get("tradable", False)),
+                disabled=bool(acct.get("disabled", False)),
             ))
         _acct_cache.set(cache_key, [a.model_dump() for a in result])
     except Exception:
@@ -45,13 +50,36 @@ def _do_refresh(cache_key: str, user_id: str, user_secret: str) -> None:
         _refresh_lock.pop(cache_key, None)
 
 
+def _enrich_with_connections(accounts: list[AccountSummary], user_id: str, db: Session) -> list[AccountSummary]:
+    conns = {
+        c.authorization_id: c
+        for c in db.query(BrokerConnection).filter(BrokerConnection.user_id == user_id).all()
+    }
+    enriched: list[AccountSummary] = []
+    for a in accounts:
+        conn = conns.get(a.authorization_id)
+        if conn:
+            conn_type = (conn.connection_type or "read").lower()
+            disabled = conn.status == "disabled"
+            a.connection_type = conn_type
+            a.disabled = disabled
+            a.tradable = conn_type == "trade" and not disabled
+            if not a.broker_name:
+                a.broker_name = conn.broker_name
+        enriched.append(a)
+    return enriched
+
+
 @router.get("", response_model=list[AccountSummary])
-def get_accounts(current_user: AppUser = Depends(get_current_user)):
+def get_accounts(
+    current_user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     cache_key = f"accounts_{current_user.id}"
     ttl = market_aware_ttl(5 * 60, 60 * 60)
     cached = _acct_cache.get(cache_key, ttl)
     if cached:
-        return [AccountSummary(**a) for a in cached]
+        return _enrich_with_connections([AccountSummary(**a) for a in cached], current_user.id, db)
 
     # Cache miss — return stale data instantly and refresh in background
     stale = _acct_cache.get(cache_key, ttl_seconds=86400 * 365)
@@ -65,7 +93,7 @@ def get_accounts(current_user: AppUser = Depends(get_current_user)):
                 daemon=True,
             )
             t.start()
-        return [AccountSummary(**a) for a in stale]
+        return _enrich_with_connections([AccountSummary(**a) for a in stale], current_user.id, db)
 
     # No stale data at all — must fetch synchronously (first ever load)
     user_secret = decrypt_secret(current_user.snaptrade_user_secret)
@@ -91,7 +119,10 @@ def get_accounts(current_user: AppUser = Depends(get_current_user)):
             total_value=total,
             cash_value=cash,
             authorization_id=acct.get("authorization_id", ""),
+            connection_type=acct.get("connection_type", "read"),
+            tradable=bool(acct.get("tradable", False)),
+            disabled=bool(acct.get("disabled", False)),
         ))
 
     _acct_cache.set(cache_key, [a.model_dump() for a in result])
-    return result
+    return _enrich_with_connections(result, current_user.id, db)

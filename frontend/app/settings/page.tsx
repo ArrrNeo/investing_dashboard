@@ -26,17 +26,33 @@ export default function SettingsPage() {
     queryFn: api.brokers.connections,
   });
 
-  const [brokerSlug, setBrokerSlug] = useState("ROBINHOOD");
+  const [brokerSlug, setBrokerSlug] = useState("SCHWAB");
+  const [connType, setConnType] = useState<"read" | "trade">("trade");
   const [oauthUrl, setOauthUrl] = useState("");
+  const [connectError, setConnectError] = useState<string | null>(null);
 
   const connectMutation = useMutation({
-    mutationFn: () => api.brokers.connect(brokerSlug),
-    onSuccess: (data) => setOauthUrl(data.redirect_uri),
+    mutationFn: (opts?: { broker: string; type: "read" | "trade"; reconnect?: string }) =>
+      api.brokers.connect(
+        opts?.broker ?? brokerSlug,
+        opts?.type ?? connType,
+        opts?.reconnect,
+      ),
+    onSuccess: (data) => {
+      setOauthUrl(data.redirect_uri);
+      setConnectError(null);
+    },
+    onError: (e) => {
+      setConnectError(e instanceof Error ? e.message : String(e));
+    },
   });
 
   const syncMutation = useMutation({
     mutationFn: api.brokers.sync,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["broker-connections"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["broker-connections"] });
+      qc.invalidateQueries({ queryKey: ["accounts"] });
+    },
   });
 
   const disconnectMutation = useMutation({
@@ -114,20 +130,70 @@ export default function SettingsPage() {
           ) : (
             <div className="space-y-2">
               {connections.map(c => (
-                <div key={c.id} className="flex items-center justify-between rounded-lg border border-gray-800 bg-gray-900 px-4 py-3">
+                <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3">
                   <div>
-                    <div className="font-medium">{c.broker_name}</div>
-                    <div className="text-xs text-gray-400">
-                      <span className={`mr-2 inline-block h-2 w-2 rounded-full ${c.status === "active" ? "bg-emerald-400" : "bg-red-400"}`} />
+                    <div className="flex items-center gap-2 font-medium">
+                      <span>{c.broker_name}</span>
+                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                        c.connection_type === "trade"
+                          ? "bg-emerald-900/60 text-emerald-300"
+                          : "bg-gray-800 text-gray-400"
+                      }`}>
+                        {c.connection_type || "read"}
+                      </span>
+                      {c.status === "disabled" && (
+                        <span className="rounded bg-amber-900/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-300">
+                          Reconnect Needed
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-gray-400 mt-0.5">
+                      <span className={`mr-2 inline-block h-2 w-2 rounded-full ${
+                        c.status === "active"
+                          ? "bg-emerald-400"
+                          : c.status === "disabled"
+                            ? "bg-amber-400"
+                            : "bg-red-400"
+                      }`} />
                       {c.status} · connected {new Date(c.connected_at).toLocaleDateString()}
                     </div>
                   </div>
-                  <button
-                    onClick={() => { if (confirm(`Disconnect ${c.broker_name}?`)) disconnectMutation.mutate(c.authorization_id); }}
-                    className="rounded-lg px-3 py-1.5 text-sm text-red-400 hover:bg-red-900/20"
-                  >
-                    Disconnect
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {c.allows_trading && c.connection_type !== "trade" && (
+                      <button
+                        onClick={() =>
+                          connectMutation.mutate({
+                            broker: c.broker_slug,
+                            type: "trade",
+                            reconnect: c.authorization_id,
+                          })
+                        }
+                        disabled={connectMutation.isPending}
+                        className="rounded-lg border border-emerald-700/70 bg-emerald-950/40 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-900/50"
+                      >
+                        Upgrade to Trade
+                      </button>
+                    )}
+                    <button
+                      onClick={() =>
+                        connectMutation.mutate({
+                          broker: c.broker_slug,
+                          type: c.connection_type === "trade" ? "trade" : "read",
+                          reconnect: c.authorization_id,
+                        })
+                      }
+                      disabled={connectMutation.isPending}
+                      className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800"
+                    >
+                      Reconnect
+                    </button>
+                    <button
+                      onClick={() => { if (confirm(`Disconnect ${c.broker_name}?`)) disconnectMutation.mutate(c.authorization_id); }}
+                      className="rounded-lg px-3 py-1.5 text-xs text-red-400 hover:bg-red-900/20"
+                    >
+                      Disconnect
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -136,24 +202,40 @@ export default function SettingsPage() {
           {/* Connect new broker */}
           <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 space-y-3">
             <h3 className="text-sm font-medium text-gray-300">Connect a new broker</h3>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <input
                 value={brokerSlug}
                 onChange={e => setBrokerSlug(e.target.value.toUpperCase())}
-                placeholder="Broker slug e.g. ROBINHOOD"
-                className="flex-1 rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500"
+                placeholder="Broker slug e.g. SCHWAB, ROBINHOOD"
+                className="flex-1 min-w-40 rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500"
               />
+              <select
+                value={connType}
+                onChange={e => setConnType(e.target.value as "read" | "trade")}
+                className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500"
+              >
+                <option value="trade">Trade (Read + Execute)</option>
+                <option value="read">Read-Only</option>
+              </select>
               <button
-                onClick={() => connectMutation.mutate()}
+                onClick={() => connectMutation.mutate(undefined)}
                 disabled={connectMutation.isPending || !brokerSlug}
                 className="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-medium hover:bg-indigo-500 disabled:opacity-50"
               >
                 {connectMutation.isPending ? "…" : "Generate Link"}
               </button>
             </div>
+            <p className="text-xs text-gray-500">
+              Note: Charles Schwab supports SnapTrade Trade OAuth. Robinhood via SnapTrade is currently Read-Only (select Read-Only for Robinhood).
+            </p>
+            {connectError && (
+              <div className="rounded-lg border border-red-800 bg-red-950/50 px-3 py-2 text-xs text-red-300">
+                {connectError}
+              </div>
+            )}
             {oauthUrl && (
               <div className="space-y-1">
-                <p className="text-xs text-gray-400">Open this link to authorize access, then click Sync:</p>
+                <p className="text-xs text-gray-400">Open this link to authorize access, then click &ldquo;Sync from SnapTrade&rdquo;:</p>
                 <a
                   href={oauthUrl} target="_blank" rel="noopener noreferrer"
                   className="block truncate rounded-lg border border-indigo-800 bg-indigo-900/20 px-3 py-2 text-xs text-indigo-300 hover:text-indigo-200"

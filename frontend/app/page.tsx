@@ -8,6 +8,8 @@ import { Nav } from "@/components/Nav";
 import { AccountSelector } from "@/components/AccountSelector";
 import { PortfolioTable } from "@/components/PortfolioTable";
 import { NetWorthChart } from "@/components/Charts";
+import { TradeModal, type TradePreset } from "@/components/TradeModal";
+import { normalizeBrokerLabel } from "@/components/BrokerBadge";
 
 function isMarketOpen(): boolean {
   const now = new Date();
@@ -30,7 +32,15 @@ export default function DashboardPage() {
   const [selectedId, setSelectedId] = useState<string>(
     () => (typeof window !== "undefined" && localStorage.getItem("selected_account")) || "ALL"
   );
+  const [brokerFilter, setBrokerFilter] = useState<string>("ALL");
+  const [tradeOpen, setTradeOpen] = useState(false);
+  const [tradePreset, setTradePreset] = useState<TradePreset | null>(null);
   const [marketOpen, setMarketOpen] = useState(isMarketOpen);
+
+  function openTrade(preset?: TradePreset) {
+    setTradePreset(preset ?? null);
+    setTradeOpen(true);
+  }
 
   useEffect(() => {
     if (!localStorage.getItem("token")) { router.push("/login"); return; }
@@ -125,9 +135,17 @@ export default function DashboardPage() {
     </span>
   );
 
+  const visiblePositions = portfolio
+    ? brokerFilter === "ALL" || selectedId !== "ALL"
+      ? portfolio.positions
+      : portfolio.positions.filter(
+          (p) => normalizeBrokerLabel(p.broker_name) === brokerFilter
+        )
+    : [];
+
   return (
     <div className="min-h-screen">
-      <Nav right={navRight} />
+      <Nav right={navRight} onNewTrade={() => openTrade()} />
 
       <main className="w-full space-y-4 px-6 py-6">
 
@@ -151,10 +169,16 @@ export default function DashboardPage() {
         {accountsLoading ? (
           <div className="text-sm text-gray-400">Loading accounts…</div>
         ) : (
-          <AccountSelector accounts={accounts} selectedId={selectedId} onChange={id => {
-            localStorage.setItem("selected_account", id);
-            setSelectedId(id);
-          }} />
+          <AccountSelector
+            accounts={accounts}
+            selectedId={selectedId}
+            brokerFilter={brokerFilter}
+            onBrokerFilterChange={setBrokerFilter}
+            onChange={(id) => {
+              localStorage.setItem("selected_account", id);
+              setSelectedId(id);
+            }}
+          />
         )}
 
         {/* Net worth chart */}
@@ -190,15 +214,23 @@ export default function DashboardPage() {
               </div>
             )}
             <PortfolioTable
-              positions={portfolio.positions}
+              positions={visiblePositions}
               showAccount={selectedId === "ALL"}
               groups={groups}
               tradeStats={tradeStats?.stats}
               tradeN={tradeN}
+              onTrade={(preset) => openTrade(preset)}
             />
           </>
         ) : null}
       </main>
+
+      <TradeModal
+        open={tradeOpen}
+        onClose={() => setTradeOpen(false)}
+        accounts={accounts}
+        preset={tradePreset}
+      />
     </div>
   );
 }

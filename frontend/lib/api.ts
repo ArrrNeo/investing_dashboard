@@ -1,4 +1,25 @@
-import type { Account, PortfolioResponse, BrokerConnection, AuthStatus, Order, Note, Group, HistoricalBar, PositionSnapshot, ValuationBar, GrowthBar, NetWorthBar, TradeStatsResponse } from "./types";
+import type {
+  Account,
+  PortfolioResponse,
+  BrokerConnection,
+  AuthStatus,
+  Order,
+  Note,
+  Group,
+  HistoricalBar,
+  PositionSnapshot,
+  ValuationBar,
+  GrowthBar,
+  NetWorthBar,
+  TradeStatsResponse,
+  TradingSettings,
+  Quote,
+  EquityOrderRequest,
+  ReplaceOrderRequest,
+  OrderPreview,
+  WorkingOrder,
+  AuditLogEntry,
+} from "./types";
 
 // Empty base — all /api/* calls are proxied to the backend by Next.js rewrites.
 // This means only port 3000 needs to be open to the browser.
@@ -74,10 +95,14 @@ export const api = {
   brokers: {
     connections: () => request<BrokerConnection[]>("/api/brokers/connections"),
     sync: () => request<{ synced: number }>("/api/brokers/sync", { method: "POST" }),
-    connect: (broker: string) =>
+    connect: (broker: string, connectionType: "read" | "trade" = "read", reconnect?: string) =>
       request<{ redirect_uri: string; session_id: string }>("/api/brokers/connect", {
         method: "POST",
-        body: JSON.stringify({ broker }),
+        body: JSON.stringify({
+          broker,
+          connection_type: connectionType,
+          ...(reconnect ? { reconnect } : {}),
+        }),
       }),
     disconnect: (authId: string) =>
       request<{ status: string }>(`/api/brokers/connections/${authId}`, {
@@ -118,5 +143,46 @@ export const api = {
       request<GrowthBar[]>(`/api/historical/${ticker}/growth?days=${days}`),
     netWorth: (days = 365) =>
       request<NetWorthBar[]>(`/api/historical/net-worth?days=${days}`),
+  },
+  trading: {
+    getSettings: () => request<TradingSettings>("/api/trading/settings"),
+    updateSettings: (body: Partial<Omit<TradingSettings, "updated_at">>) =>
+      request<TradingSettings>("/api/trading/settings", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+    quote: (symbol: string, accountId?: string) => {
+      const qs = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
+      return request<Quote>(`/api/trading/quote/${encodeURIComponent(symbol.toUpperCase())}${qs}`);
+    },
+    preview: (body: EquityOrderRequest) =>
+      request<OrderPreview>("/api/trading/orders/preview", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    place: (body: EquityOrderRequest) =>
+      request<WorkingOrder>("/api/trading/orders", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    openOrders: (accountId?: string) => {
+      const qs = accountId && accountId !== "ALL" ? `?account_id=${encodeURIComponent(accountId)}` : "";
+      return request<WorkingOrder[]>(`/api/trading/orders/open${qs}`);
+    },
+    cancel: (accountId: string, orderId: string) =>
+      request<{ success: boolean; order_id: string; state: string; dry_run: boolean }>(
+        `/api/trading/orders/${encodeURIComponent(accountId)}/${encodeURIComponent(orderId)}`,
+        { method: "DELETE" }
+      ),
+    replace: (accountId: string, orderId: string, body: ReplaceOrderRequest) =>
+      request<WorkingOrder>(
+        `/api/trading/orders/${encodeURIComponent(accountId)}/${encodeURIComponent(orderId)}`,
+        { method: "PUT", body: JSON.stringify(body) }
+      ),
+    audit: (limit = 100, accountId?: string) => {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (accountId && accountId !== "ALL") params.set("account_id", accountId);
+      return request<AuditLogEntry[]>(`/api/trading/audit?${params.toString()}`);
+    },
   },
 };

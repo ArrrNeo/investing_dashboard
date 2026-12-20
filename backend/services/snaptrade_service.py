@@ -36,14 +36,24 @@ class SnapTradeService:
 
     # --- Broker connections ---
 
-    def get_broker_auth_url(self, user_id: str, user_secret: str, broker: str) -> dict:
+    def get_broker_auth_url(
+        self,
+        user_id: str,
+        user_secret: str,
+        broker: str,
+        connection_type: str = "read",
+        reconnect: str | None = None,
+    ) -> dict:
         """Returns {'redirectURI': ..., 'sessionId': ...}."""
-        resp = self.client.authentication.login_snap_trade_user(
-            user_id=user_id,
-            user_secret=user_secret,
-            broker=broker,
-            connection_type="read",
-        )
+        kwargs = {
+            "user_id": user_id,
+            "user_secret": user_secret,
+            "broker": broker,
+            "connection_type": connection_type if connection_type in ("read", "trade") else "read",
+        }
+        if reconnect:
+            kwargs["reconnect"] = reconnect
+        resp = self.client.authentication.login_snap_trade_user(**kwargs)
         return resp.body
 
     def list_authorizations(self, user_id: str, user_secret: str) -> list[dict]:
@@ -63,23 +73,35 @@ class SnapTradeService:
 
     def get_accounts(self, user_id: str, user_secret: str) -> list[dict]:
         """Returns all accounts across all broker authorizations, each augmented
-        with broker_name and authorization_id."""
+        with broker_name, authorization_id, connection_type, disabled, and tradable."""
         authorizations = self.list_authorizations(user_id, user_secret)
         accounts = []
         for auth in authorizations:
             auth_id = auth["id"]
+            brokerage = auth.get("brokerage") or {}
             broker_name = (
-                auth.get("brokerage", {}).get("name")
+                brokerage.get("name")
                 or auth.get("brokerageName", "Unknown")
             )
-            resp = self.client.connections.list_brokerage_authorization_accounts(
-                user_id=user_id,
-                user_secret=user_secret,
-                authorization_id=auth_id,
-            )
+            conn_type = (auth.get("type") or "read").lower()
+            disabled = bool(auth.get("disabled", False))
+            allows_trading = bool(brokerage.get("allows_trading", False))
+            tradable = conn_type == "trade" and not disabled
+            try:
+                resp = self.client.connections.list_brokerage_authorization_accounts(
+                    user_id=user_id,
+                    user_secret=user_secret,
+                    authorization_id=auth_id,
+                )
+            except Exception:
+                continue
             for acct in (resp.body or []):
                 acct["broker_name"] = broker_name
                 acct["authorization_id"] = auth_id
+                acct["connection_type"] = conn_type
+                acct["disabled"] = disabled
+                acct["allows_trading"] = allows_trading
+                acct["tradable"] = tradable
                 accounts.append(acct)
         return accounts
 
@@ -146,6 +168,166 @@ class SnapTradeService:
         )
         body = resp.body or []
         return body if isinstance(body, list) else body.get("results", [])
+
+    # --- Trading & Real-Time Quotes ---
+
+    def get_quote(self, user_id: str, user_secret: str, account_id: str, symbol: str) -> dict | None:
+        """Fetch live bid/ask/last quote via SnapTrade for a ticker symbol."""
+        try:
+            resp = self.client.trading.get_user_account_quotes(
+                user_id=user_id,
+                user_secret=user_secret,
+                account_id=account_id,
+                symbols=symbol.upper(),
+                use_ticker=True,
+            )
+            body = resp.body or []
+            entries = body if isinstance(body, list) else [body]
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                last = entry.get("last_trade_price") or entry.get("price")
+                bid = entry.get("bid_price")
+                ask = entry.get("ask_price")
+                if last is not None or bid is not None or ask is not None:
+                    return {
+                        "symbol": symbol.upper(),
+                        "last_price": float(last if last is not None else (bid or ask or 0.0)),
+                        "bid": float(bid) if bid is not None else None,
+                        "ask": float(ask) if ask is not None else None,
+                        "source": "snaptrade",
+                    }
+        except Exception:
+            return None
+        return None
+
+    def _resolve_universal_symbol_id(
+        self, user_id: str, user_secret: str, account_id: str, symbol: str
+    ) -> str | None:
+        """Resolve a ticker symbol to SnapTrade's universal_symbol_id for an account."""
+        try:
+            resp = self.client.reference_data.symbol_search_user_account(
+                user_id=user_id,
+                user_secret=user_secret,
+                account_id=account_id,
+                substring=symbol.upper(),
+            )
+            matches = resp.body or []
+            sym_upper = symbol.upper()
+            for item in matches:
+                if not isinstance(item, dict):
+                    continue
+                raw_sym = (item.get("raw_symbol") or item.get("symbol") or "").upper()
+                if raw_sym == sym_upper and item.get("id"):
+                    return str(item["id"])
+            if matches and isinstance(matches[0], dict) and matches[0].get("id"):
+                return str(matches[0]["id"])
+        except Exception:
+            pass
+        return None
+
+    def place_equity_order(
+        self,
+        user_id: str,
+        user_secret: str,
+        account_id: str,
+        symbol: str,
+        side: str,
+        order_type: str,
+        quantity: float,
+        time_in_force: str = "day",
+        limit_price: float | None = None,
+        stop_price: float | None = None,
+        extended_hours: bool = False,
+    ) -> dict:
+        """Place a live equity order via SnapTrade Trading API."""
+        order_type_map = {
+            "market": "Market",
+            "limit": "Limit",
+            "stop": "Stop",
+            "stop_limit": "StopLimit",
+        }
+        tif_map = {
+            "day": "Day",
+            "gtc": "GTC",
+        }
+        kwargs: dict = {
+            "user_id": user_id,
+            "user_secret": user_secret,
+            "account_id": account_id,
+            "action": side.upper(),
+            "order_type": order_type_map[order_type.lower()],
+            "time_in_force": tif_map.get(time_in_force.lower(), "Day"),
+            "units": quantity,
+            "trading_session": "EXTENDED" if extended_hours else "REGULAR",
+        }
+        universal_id = self._resolve_universal_symbol_id(user_id, user_secret, account_id, symbol)
+        if universal_id:
+            kwargs["universal_symbol_id"] = universal_id
+        else:
+            kwargs["symbol"] = symbol.upper()
+
+        if order_type.lower() in ("limit", "stop_limit") and limit_price is not None:
+            kwargs["price"] = round(float(limit_price), 4)
+        if order_type.lower() in ("stop", "stop_limit") and stop_price is not None:
+            kwargs["stop"] = round(float(stop_price), 4)
+
+        resp = self.client.trading.place_force_order(**kwargs)
+        return resp.body if isinstance(resp.body, dict) else {"raw": resp.body}
+
+    def cancel_order(
+        self, user_id: str, user_secret: str, account_id: str, brokerage_order_id: str
+    ) -> dict:
+        resp = self.client.trading.cancel_order(
+            user_id=user_id,
+            user_secret=user_secret,
+            account_id=account_id,
+            brokerage_order_id=brokerage_order_id,
+        )
+        return resp.body if isinstance(resp.body, dict) else {"raw": resp.body}
+
+    def replace_equity_order(
+        self,
+        user_id: str,
+        user_secret: str,
+        account_id: str,
+        brokerage_order_id: str,
+        symbol: str,
+        side: str,
+        order_type: str,
+        quantity: float,
+        time_in_force: str = "day",
+        limit_price: float | None = None,
+        stop_price: float | None = None,
+    ) -> dict:
+        order_type_map = {
+            "market": "Market",
+            "limit": "Limit",
+            "stop": "Stop",
+            "stop_limit": "StopLimit",
+        }
+        tif_map = {
+            "day": "Day",
+            "gtc": "GTC",
+        }
+        kwargs: dict = {
+            "user_id": user_id,
+            "user_secret": user_secret,
+            "account_id": account_id,
+            "brokerage_order_id": brokerage_order_id,
+            "symbol": symbol.upper(),
+            "action": side.upper(),
+            "order_type": order_type_map[order_type.lower()],
+            "time_in_force": tif_map.get(time_in_force.lower(), "Day"),
+            "units": quantity,
+        }
+        if order_type.lower() in ("limit", "stop_limit") and limit_price is not None:
+            kwargs["price"] = round(float(limit_price), 4)
+        if order_type.lower() in ("stop", "stop_limit") and stop_price is not None:
+            kwargs["stop"] = round(float(stop_price), 4)
+
+        resp = self.client.trading.replace_order(**kwargs)
+        return resp.body if isinstance(resp.body, dict) else {"raw": resp.body}
 
 
 snaptrade = SnapTradeService()

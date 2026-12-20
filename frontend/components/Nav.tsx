@@ -2,18 +2,36 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/api";
 import { useHideAmounts } from "@/lib/hideAmounts";
 
 const LINKS = [
-  { href: "/",         label: "Portfolio" },
-  { href: "/orders",   label: "Orders"    },
-  { href: "/settings", label: "Settings"  },
+  { href: "/",         label: "Portfolio"    },
+  { href: "/trade",    label: "Trading Desk" },
+  { href: "/orders",   label: "Orders"       },
+  { href: "/settings", label: "Settings"     },
 ];
 
-export function Nav({ right }: { right?: React.ReactNode }) {
+export function Nav({
+  right,
+  onNewTrade,
+}: {
+  right?: React.ReactNode;
+  onNewTrade?: () => void;
+}) {
   const pathname = usePathname();
   const router   = useRouter();
   const { hide, toggle } = useHideAmounts();
+
+  const { data: tradingSettings } = useQuery({
+    queryKey: ["trading-settings"],
+    queryFn: api.trading.getSettings,
+    enabled: typeof window !== "undefined" && !!localStorage.getItem("token"),
+    staleTime: 60_000,
+  });
+
+  const dryRun = tradingSettings?.dry_run_mode ?? true;
 
   function logout() {
     localStorage.removeItem("token");
@@ -41,8 +59,25 @@ export function Nav({ right }: { right?: React.ReactNode }) {
           ))}
         </nav>
 
-        <div className="ml-auto flex items-center gap-4">
+        <div className="ml-auto flex items-center gap-3">
           {right}
+          <Link
+            href="/trade"
+            title="Trading Mode — click to configure guardrails"
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide border transition-colors ${
+              dryRun
+                ? "border-amber-700/70 bg-amber-950/60 text-amber-300 hover:bg-amber-900/60"
+                : "border-red-700/80 bg-red-950/70 text-red-300 hover:bg-red-900/70"
+            }`}
+          >
+            {dryRun ? "Dry Run" : "Live"}
+          </Link>
+          <button
+            onClick={() => (onNewTrade ? onNewTrade() : router.push("/trade"))}
+            className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors"
+          >
+            + Trade
+          </button>
           <button
             onClick={toggle}
             title={hide ? "Show amounts" : "Hide amounts"}

@@ -6,6 +6,7 @@ backend/.jwt_secret
 backend/.admin_creds
 
 # Database
+*.db
 backend/portfolio.db
 backend/*.db
 # cache

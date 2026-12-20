@@ -8,7 +8,7 @@ import pytz
 
 from config import settings
 from startup import run_startup
-from routers import auth, brokers, accounts, portfolio, orders, notes, groups, historical
+from routers import auth, brokers, accounts, portfolio, orders, notes, groups, historical, trading
 
 
 def _daily_snapshot():
@@ -107,6 +107,7 @@ app.include_router(orders.router)
 app.include_router(notes.router)
 app.include_router(groups.router)
 app.include_router(historical.router)
+app.include_router(trading.router)
 
 
 @app.get("/health")

@@ -7,6 +7,9 @@ export interface Account {
   total_value: number;
   cash_value: number;
   authorization_id: string;
+  connection_type?: string;
+  tradable?: boolean;
+  disabled?: boolean;
 }
 
 export interface Position {
@@ -21,6 +24,7 @@ export interface Position {
   unrealized_pnl_pct: number;
   account_id: string;
   account_name: string;
+  broker_name?: string | null;
   // Option fields
   option_type: string | null;
   strike_price: number | null;
@@ -53,6 +57,7 @@ export interface Position {
 export interface PortfolioResponse {
   account_id: string;
   account_name: string;
+  broker_name?: string | null;
   positions: Position[];
   total_market_value: number;
   total_unrealized_pnl: number;
@@ -66,6 +71,8 @@ export interface BrokerConnection {
   broker_slug: string;
   broker_name: string;
   status: string;
+  connection_type: string;
+  allows_trading: boolean;
   connected_at: string;
 }
 
@@ -93,6 +100,7 @@ export interface Order {
   time_executed: string | null;
   account_id: string;
   account_name: string;
+  broker_name?: string | null;
   option_type: string | null;
   strike_price: number | null;
   expiry_date: string | null;
@@ -171,4 +179,120 @@ export interface TickerTradeStats {
 export interface TradeStatsResponse {
   n: number;
   stats: Record<string, TickerTradeStats>;
+}
+
+// ── Central Trading Desk ────────────────────────────────────────────────────
+
+export interface TradingSettings {
+  dry_run_mode: boolean;
+  max_order_notional: number;
+  require_confirmation: boolean;
+  allow_extended_hours: boolean;
+  updated_at: string | null;
+}
+
+export interface Quote {
+  symbol: string;
+  last_price: number;
+  bid: number | null;
+  ask: number | null;
+  previous_close: number | null;
+  change: number | null;
+  change_pct: number | null;
+  source: string;
+  timestamp: string;
+}
+
+export interface EquityOrderRequest {
+  account_id: string;
+  symbol: string;
+  side: "BUY" | "SELL";
+  order_type: "market" | "limit" | "stop" | "stop_limit";
+  quantity: number;
+  limit_price?: number | null;
+  stop_price?: number | null;
+  time_in_force: "day" | "gtc";
+  extended_hours: boolean;
+}
+
+export interface ReplaceOrderRequest {
+  symbol: string;
+  side: "BUY" | "SELL";
+  order_type: "market" | "limit" | "stop" | "stop_limit";
+  quantity: number;
+  limit_price?: number | null;
+  stop_price?: number | null;
+  time_in_force: "day" | "gtc";
+  extended_hours: boolean;
+}
+
+export interface OrderPreview {
+  valid: boolean;
+  dry_run: boolean;
+  account_id: string;
+  account_name: string;
+  broker_name: string;
+  account_tradable: boolean;
+  symbol: string;
+  side: string;
+  order_type: string;
+  quantity: number;
+  limit_price: number | null;
+  stop_price: number | null;
+  time_in_force: string;
+  extended_hours: boolean;
+  reference_price: number | null;
+  estimated_notional: number | null;
+  max_order_notional: number;
+  quote: Quote | null;
+  warnings: string[];
+  blocking_errors: string[];
+}
+
+export interface WorkingOrder {
+  id: string;
+  order_id: string;
+  broker_name: string;
+  account_id: string;
+  account_name: string;
+  ticker: string;
+  asset_type: string;
+  side: string;
+  order_type: string;
+  quantity: number;
+  filled_quantity: number;
+  limit_price: number | null;
+  stop_price: number | null;
+  average_price: number | null;
+  net_amount: number | null;
+  time_in_force: string;
+  extended_hours: boolean;
+  state: string;
+  raw_state: string | null;
+  dry_run: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+  cancelable: boolean;
+  replaceable: boolean;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string | null;
+  action: string;
+  broker_name: string;
+  account_id: string;
+  account_name: string;
+  symbol: string | null;
+  side: string | null;
+  order_type: string | null;
+  quantity: number | null;
+  limit_price: number | null;
+  stop_price: number | null;
+  time_in_force: string | null;
+  estimated_notional: number | null;
+  dry_run: boolean;
+  broker_order_id: string | null;
+  status: string;
+  message: string | null;
 }

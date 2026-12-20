@@ -154,6 +154,48 @@ def job_positions():
     log.info("positions: done")
 
 
+def job_quotes():
+    """Refresh live price + day change for every held ticker from a single source
+    (yfinance). Runs on the 5-min cadence so day change stays fresh through the session.
+
+    This is the authoritative source for `day_change_pct` and `prev_close` in
+    TickerMarketData — it replaces the old approach of differencing the broker price
+    against Polygon's (misaligned, sometimes split-mismatched) previous close."""
+    log.info("quotes: starting")
+    db = SessionLocal()
+    try:
+        tickers = sorted(_held_tickers(db))
+        if not tickers:
+            log.info("quotes: no held tickers")
+            return
+        quotes = yfinance_svc.get_quotes(tickers)
+        updated = 0
+        for ticker, q in quotes.items():
+            md = db.get(TickerMarketData, ticker)
+            if md:
+                md.prev_close = q["prev_close"]
+                md.day_change_pct = q["day_change_pct"]
+                md.market_price = q["price"]
+                md.fetched_at = _now()
+            else:
+                db.add(TickerMarketData(
+                    ticker=ticker,
+                    prev_close=q["prev_close"],
+                    day_change_pct=q["day_change_pct"],
+                    market_price=q["price"],
+                    fetched_at=_now(),
+                ))
+            updated += 1
+        db.commit()
+        missing = sorted(set(tickers) - set(quotes))
+        log.info(f"quotes: updated {updated}/{len(tickers)}" +
+                 (f", no quote for {missing}" if missing else ""))
+    except Exception as e:
+        log.error(f"quotes: failed: {e}")
+    finally:
+        db.close()
+
+
 def _option_cost_basis_from_activities(
     user_id: str, account_id: str, ticker: str,
     strike: float | None, expiry: str | None, option_type: str | None,
@@ -365,13 +407,14 @@ def _refresh_market_data(ticker: str, db, prev_close: float | None = None, split
 
     en = polygon.derive_enrichment(ticker, current_price, data or [], details or {}, prev_close=prev_close, split_ratio=split_ratio)
 
+    # NOTE: prev_close and day_change_pct are owned exclusively by job_quotes (yfinance,
+    # single source, refreshed every 5 min). This job only manages the Polygon-derived
+    # technicals (RSI, 52-week range, week/month/year change) so the two don't fight.
     existing = db.get(TickerMarketData, ticker)
     if existing:
         existing.rsi            = en.get("rsi")
         existing.week_52_high   = en.get("week_52_high")
         existing.week_52_low    = en.get("week_52_low")
-        existing.prev_close     = en.get("prev_close")
-        existing.day_change_pct = en.get("day_change_pct")
         existing.one_week_change  = en.get("one_week_change")
         existing.one_month_change = en.get("one_month_change")
         existing.one_year_change  = en.get("one_year_change")
@@ -728,6 +771,7 @@ def main():
     # Run all jobs immediately on startup
     log.info("running initial job cycle...")
     job_positions()
+    job_quotes()
     job_market_data()
     job_fundamentals()
     job_activities()
@@ -742,6 +786,16 @@ def main():
         job_positions,
         trigger=IntervalTrigger(minutes=5),
         id="positions",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    # Quotes: every 5 min — live price + day change from yfinance (single source).
+    # This keeps day_change_pct fresh through the session.
+    scheduler.add_job(
+        job_quotes,
+        trigger=IntervalTrigger(minutes=5),
+        id="quotes",
         max_instances=1,
         coalesce=True,
     )

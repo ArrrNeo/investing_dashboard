@@ -85,5 +85,59 @@ class YFinanceService:
     def is_cached(self, ticker: str) -> bool:
         return self._cache.get(f"fundamentals_{ticker}", _TTL) is not None
 
+    # ------------------------------------------------------------------ #
+    # Live quotes — single source of truth for price + day change        #
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _to_yf(ticker: str) -> str:
+        """Broker/Polygon symbology → yfinance (class shares use a dash: BRK.B → BRK-B)."""
+        return ticker.replace(".", "-").upper()
+
+    def get_quotes(self, tickers: list[str]) -> dict[str, dict]:
+        """Batch-fetch {ticker: {price, prev_close, day_change_pct}} from Yahoo.
+
+        A single self-consistent (price, previous_close) pair per ticker — this is what
+        makes day change correct. Using one source (rather than the broker feed) removes
+        two bug classes: per-account price divergence, and split-base mismatch between the
+        broker (unadjusted) and Polygon (adjusted) that produced nonsense like CRWD +238%.
+
+        Keyed by the ORIGINAL ticker (as stored in positions_cache). Failed tickers are
+        omitted. Not cached — callers run this on the 5-min positions cadence so day change
+        stays fresh through the session. ~15 min delayed data, acceptable for a day figure.
+        """
+        if not tickers:
+            return {}
+        try:
+            import yfinance as yf
+        except Exception as e:
+            print(f"[yfinance] import failed: {e}")
+            return {}
+
+        yf_map = {self._to_yf(t): t for t in tickers}
+        try:
+            batch = yf.Tickers(" ".join(yf_map.keys()))
+        except Exception as e:
+            print(f"[yfinance] batch init failed: {e}")
+            return {}
+
+        out: dict[str, dict] = {}
+        for yf_sym, orig in yf_map.items():
+            try:
+                fi = batch.tickers[yf_sym].fast_info
+                price = fi.last_price
+                prev = fi.previous_close
+                if not price or not prev or price <= 0 or prev <= 0:
+                    continue
+                out[orig] = {
+                    "price": float(price),
+                    "prev_close": round(float(prev), 4),
+                    "day_change_pct": round((price - prev) / prev * 100, 2),
+                }
+            except Exception as e:
+                print(f"[yfinance] quote failed {yf_sym}: {e}")
+                continue
+        return out
+
 
 yfinance_svc = YFinanceService()

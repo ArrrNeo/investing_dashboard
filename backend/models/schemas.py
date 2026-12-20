@@ -27,11 +27,15 @@ class BrokerConnectionOut(BaseModel):
     broker_slug: str
     broker_name: str
     status: str
+    connection_type: str = "read"
+    allows_trading: bool = False
     connected_at: datetime
 
 
 class BrokerConnectRequest(BaseModel):
-    broker: str  # e.g. "ROBINHOOD"
+    broker: str  # e.g. "ROBINHOOD", "SCHWAB"
+    connection_type: str = "read"  # "read" | "trade"
+    reconnect: Optional[str] = None  # existing authorization_id to reconnect/upgrade
 
 
 class BrokerConnectResponse(BaseModel):
@@ -50,6 +54,9 @@ class AccountSummary(BaseModel):
     total_value: float
     cash_value: float
     authorization_id: str
+    connection_type: str = "read"
+    tradable: bool = False
+    disabled: bool = False
 
 
 # --- Position ---
@@ -66,6 +73,7 @@ class Position(BaseModel):
     unrealized_pnl_pct: float
     account_id: str
     account_name: str
+    broker_name: Optional[str] = None
 
     # Option-specific (None for stocks)
     option_type: Optional[str] = None    # "CALL" | "PUT"
@@ -101,6 +109,7 @@ class Position(BaseModel):
 class PortfolioResponse(BaseModel):
     account_id: str
     account_name: str
+    broker_name: Optional[str] = None
     positions: list[Position]
     total_market_value: float
     total_unrealized_pnl: float
@@ -127,6 +136,7 @@ class Order(BaseModel):
     time_executed: Optional[datetime] = None
     account_id: str
     account_name: str
+    broker_name: Optional[str] = None
     # Option fields
     option_type: Optional[str] = None
     strike_price: Optional[float] = None
@@ -236,3 +246,126 @@ class TickerTradeStats(BaseModel):
 class TradeStatsResponse(BaseModel):
     n: int
     stats: dict[str, TickerTradeStats]   # ticker → stats
+
+
+# --- Central Trading Desk ---
+
+class TradingSettingsOut(BaseModel):
+    dry_run_mode: bool = True
+    max_order_notional: float = 10000.0
+    require_confirmation: bool = True
+    allow_extended_hours: bool = False
+    updated_at: Optional[datetime] = None
+
+
+class TradingSettingsUpdate(BaseModel):
+    dry_run_mode: Optional[bool] = None
+    max_order_notional: Optional[float] = None
+    require_confirmation: Optional[bool] = None
+    allow_extended_hours: Optional[bool] = None
+
+
+class QuoteResponse(BaseModel):
+    symbol: str
+    last_price: float
+    bid: Optional[float] = None
+    ask: Optional[float] = None
+    previous_close: Optional[float] = None
+    change: Optional[float] = None
+    change_pct: Optional[float] = None
+    source: str
+    timestamp: str
+
+
+class EquityOrderRequest(BaseModel):
+    account_id: str
+    symbol: str
+    side: str                       # BUY | SELL
+    order_type: str = "limit"       # market | limit | stop | stop_limit
+    quantity: float
+    limit_price: Optional[float] = None
+    stop_price: Optional[float] = None
+    time_in_force: str = "day"      # day | gtc
+    extended_hours: bool = False
+
+
+class ReplaceOrderRequest(BaseModel):
+    symbol: str
+    side: str
+    order_type: str = "limit"
+    quantity: float
+    limit_price: Optional[float] = None
+    stop_price: Optional[float] = None
+    time_in_force: str = "day"
+    extended_hours: bool = False
+
+
+class OrderPreviewResponse(BaseModel):
+    valid: bool
+    dry_run: bool
+    account_id: str
+    account_name: str
+    broker_name: str
+    account_tradable: bool
+    symbol: str
+    side: str
+    order_type: str
+    quantity: float
+    limit_price: Optional[float] = None
+    stop_price: Optional[float] = None
+    time_in_force: str
+    extended_hours: bool
+    reference_price: Optional[float] = None
+    estimated_notional: Optional[float] = None
+    max_order_notional: float
+    quote: Optional[QuoteResponse] = None
+    warnings: list[str] = []
+    blocking_errors: list[str] = []
+
+
+class WorkingOrder(BaseModel):
+    id: str
+    order_id: str
+    broker_name: str
+    account_id: str
+    account_name: str
+    ticker: str
+    asset_type: str = "stock"
+    side: str
+    order_type: str
+    quantity: float
+    filled_quantity: float = 0.0
+    limit_price: Optional[float] = None
+    stop_price: Optional[float] = None
+    average_price: Optional[float] = None
+    net_amount: Optional[float] = None
+    time_in_force: str = "day"
+    extended_hours: bool = False
+    state: str
+    raw_state: Optional[str] = None
+    dry_run: bool = False
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    cancelable: bool = False
+    replaceable: bool = False
+
+
+class AuditLogEntry(BaseModel):
+    id: str
+    timestamp: Optional[datetime] = None
+    action: str
+    broker_name: str
+    account_id: str
+    account_name: str
+    symbol: Optional[str] = None
+    side: Optional[str] = None
+    order_type: Optional[str] = None
+    quantity: Optional[float] = None
+    limit_price: Optional[float] = None
+    stop_price: Optional[float] = None
+    time_in_force: Optional[str] = None
+    estimated_notional: Optional[float] = None
+    dry_run: bool
+    broker_order_id: Optional[str] = None
+    status: str
+    message: Optional[str] = None
