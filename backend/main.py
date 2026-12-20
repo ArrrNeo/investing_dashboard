@@ -19,39 +19,36 @@ def _daily_snapshot():
     """
     from models.database import SessionLocal
     from models.orm_models import AppUser, HistoricalSnapshot
-    from services.auth_service import decrypt_secret
-    from services.snaptrade_service import snaptrade
+    from services.brokers import broker_manager
 
     today = datetime.now(pytz.timezone("America/New_York")).strftime("%Y-%m-%d")
     db = SessionLocal()
     try:
         for user in db.query(AppUser).filter(AppUser.is_active).all():
             try:
-                secret = decrypt_secret(user.snaptrade_user_secret)
-                accounts_list = snaptrade.get_accounts(user.snaptrade_user_id, secret)
+                accounts_list = broker_manager.get_accounts(user)
                 for acct in accounts_list:
-                    for raw in snaptrade.get_positions(user.snaptrade_user_id, secret, acct["id"]):
-                        inst = raw.get("instrument") or {}
-                        if inst.get("kind") == "option":
+                    for pos in broker_manager.get_positions(user, acct["id"]):
+                        if pos.get("asset_type") == "option":
                             continue
-                        ticker = (inst.get("symbol") or "").upper()
+                        ticker = (pos.get("ticker") or "").upper()
                         if not ticker:
                             continue
-                        price      = float(raw.get("price") or 0)
-                        units      = float(raw.get("units") or 0)
-                        cost_basis = float(raw.get("cost_basis") or 0)
-                        mkt_val    = round(units * price, 2)
-                        upnl       = round((price - cost_basis) * units, 2) if cost_basis else 0.0
+                        price = float(pos.get("price") or 0)
+                        units = float(pos.get("units") or 0)
+                        cost_basis = float(pos.get("cost_basis") or 0)
+                        mkt_val = round(units * price, 2)
+                        upnl = round((price - cost_basis) * units, 2) if cost_basis else 0.0
 
                         row = db.query(HistoricalSnapshot).filter(
                             HistoricalSnapshot.user_id == user.id,
-                            HistoricalSnapshot.ticker  == ticker,
-                            HistoricalSnapshot.date    == today,
+                            HistoricalSnapshot.ticker == ticker,
+                            HistoricalSnapshot.date == today,
                         ).first()
                         if row:
-                            row.close           = price
-                            row.market_value    = mkt_val
-                            row.unrealized_pnl  = upnl
+                            row.close = price
+                            row.market_value = mkt_val
+                            row.unrealized_pnl = upnl
                         else:
                             db.add(HistoricalSnapshot(
                                 user_id=user.id, ticker=ticker, date=today,

@@ -33,8 +33,7 @@ from models.schemas import (
     TradingSettingsUpdate,
     WorkingOrder,
 )
-from services.auth_service import decrypt_secret
-from services.snaptrade_service import snaptrade
+from services.brokers import broker_manager
 from services.yfinance_service import yfinance_svc
 
 _ACCT_CACHE = CacheManager(Path(__file__).parent.parent / "cache" / "accounts")
@@ -150,14 +149,21 @@ def get_user_accounts_map(user: AppUser, db: Session) -> dict[str, dict[str, Any
         if not aid:
             continue
         auth_id = acct.get("authorization_id", "")
-        conn = conns_by_auth.get(auth_id)
-        conn_type = (conn.connection_type if conn else acct.get("connection_type") or "read").lower()
-        disabled = (conn.status == "disabled") if conn else bool(acct.get("disabled", False))
-        tradable = conn_type == "trade" and not disabled
+        if auth_id.startswith("direct_"):
+            conn_type = (acct.get("connection_type") or "trade").lower()
+            disabled = bool(acct.get("disabled", False))
+            tradable = bool(acct.get("tradable", True)) and not disabled
+            broker_name = acct.get("broker_name") or _infer_broker_from_name(acct.get("name", ""))
+        else:
+            conn = conns_by_auth.get(auth_id)
+            conn_type = (conn.connection_type if conn else acct.get("connection_type") or "read").lower()
+            disabled = (conn.status == "disabled") if conn else bool(acct.get("disabled", False))
+            tradable = conn_type == "trade" and not disabled
+            broker_name = (conn.broker_name if conn else acct.get("broker_name")) or _infer_broker_from_name(acct.get("name", ""))
         accounts_map[aid] = {
             "account_id": aid,
             "account_name": acct.get("name") or aid,
-            "broker_name": (conn.broker_name if conn else acct.get("broker_name")) or _infer_broker_from_name(acct.get("name", "")),
+            "broker_name": broker_name,
             "authorization_id": auth_id,
             "connection_type": conn_type,
             "disabled": disabled,
@@ -286,8 +292,6 @@ def get_live_quote(
 
     now_iso = _now().isoformat()
     accounts_map = get_user_accounts_map(user, db)
-
-    # 1. Try SnapTrade real-time quote if an active account is available
     candidate_account = None
     if account_id and account_id in accounts_map and not accounts_map[account_id].get("disabled"):
         candidate_account = account_id
@@ -297,32 +301,35 @@ def get_live_quote(
                 candidate_account = aid
                 break
 
-    snap_quote = None
-    if candidate_account:
-        try:
-            secret = decrypt_secret(user.snaptrade_user_secret)
-            snap_quote = snaptrade.get_quote(user.snaptrade_user_id, secret, candidate_account, sym)
-        except Exception:
-            snap_quote = None
+    # 1. Try broker provider real-time quote (Schwab -> Robinhood -> SnapTrade)
+    broker_quote = None
+    try:
+        broker_quote = broker_manager.get_quote(user, sym, account_id=candidate_account)
+    except Exception:
+        broker_quote = None
 
     # 2. Fetch yfinance quote (also supplies prev_close / change_pct cleanly)
     yf_quotes = yfinance_svc.get_quotes([sym])
     yf_q = yf_quotes.get(sym)
 
-    if snap_quote and snap_quote.get("last_price", 0) > 0:
-        last_price = float(snap_quote["last_price"])
-        prev_close = float(yf_q["prev_close"]) if yf_q else None
-        change = round(last_price - prev_close, 4) if prev_close else None
-        change_pct = round((change / prev_close) * 100.0, 2) if (change is not None and prev_close) else None
+    if broker_quote and broker_quote.get("last_price", 0) > 0:
+        last_price = float(broker_quote["last_price"])
+        prev_close = broker_quote.get("previous_close") or (float(yf_q["prev_close"]) if yf_q else None)
+        change = broker_quote.get("change")
+        if change is None and prev_close:
+            change = round(last_price - prev_close, 4)
+        change_pct = broker_quote.get("change_pct")
+        if change_pct is None and change is not None and prev_close:
+            change_pct = round((change / prev_close) * 100.0, 2)
         return QuoteResponse(
             symbol=sym,
             last_price=round(last_price, 4),
-            bid=snap_quote.get("bid"),
-            ask=snap_quote.get("ask"),
+            bid=broker_quote.get("bid"),
+            ask=broker_quote.get("ask"),
             previous_close=prev_close,
             change=change,
             change_pct=change_pct,
-            source="snaptrade",
+            source=broker_quote.get("source", "broker"),
             timestamp=now_iso,
         )
 
@@ -741,13 +748,13 @@ def place_order(user: AppUser, req: EquityOrderRequest, db: Session) -> WorkingO
         )
         return order_out
 
-    # Live execution via SnapTrade
-    secret = decrypt_secret(user.snaptrade_user_secret)
+    # Live execution via BrokerManager (Schwab direct / Robinhood direct / SnapTrade)
     try:
-        raw = snaptrade.place_equity_order(
-            user_id=user.snaptrade_user_id,
-            user_secret=secret,
+        order_out, raw = broker_manager.place_equity_order(
+            user=user,
             account_id=preview.account_id,
+            account_name=preview.account_name,
+            broker_name=preview.broker_name,
             symbol=preview.symbol,
             side=preview.side,
             order_type=preview.order_type,
@@ -756,6 +763,7 @@ def place_order(user: AppUser, req: EquityOrderRequest, db: Session) -> WorkingO
             limit_price=preview.limit_price,
             stop_price=preview.stop_price,
             extended_hours=preview.extended_hours,
+            estimated_notional=preview.estimated_notional,
         )
     except Exception as e:
         _log_audit(
@@ -779,34 +787,6 @@ def place_order(user: AppUser, req: EquityOrderRequest, db: Session) -> WorkingO
         )
         raise RuntimeError(f"Broker order placement failed: {e}") from e
 
-    broker_order_id = str(raw.get("brokerage_order_id") or raw.get("id") or "")
-    now_iso = _now().isoformat()
-    order_out = WorkingOrder(
-        id=broker_order_id or f"LIVE-{uuid.uuid4().hex[:8]}",
-        order_id=broker_order_id,
-        broker_name=preview.broker_name,
-        account_id=preview.account_id,
-        account_name=preview.account_name,
-        ticker=preview.symbol,
-        asset_type="stock",
-        side=preview.side,
-        order_type=preview.order_type,
-        quantity=preview.quantity,
-        filled_quantity=float(raw.get("filled_quantity") or 0.0),
-        limit_price=preview.limit_price,
-        stop_price=preview.stop_price,
-        average_price=float(raw.get("execution_price") or 0.0),
-        net_amount=preview.estimated_notional,
-        time_in_force=preview.time_in_force,
-        extended_hours=preview.extended_hours,
-        state=_normalize_snaptrade_state(raw.get("status") or "PENDING"),
-        raw_state=str(raw.get("status") or "SUBMITTED"),
-        dry_run=False,
-        created_at=raw.get("time_placed") or now_iso,
-        updated_at=now_iso,
-        cancelable=True,
-        replaceable=True,
-    )
     _log_audit(
         db,
         user_id=user.id,
@@ -823,9 +803,9 @@ def place_order(user: AppUser, req: EquityOrderRequest, db: Session) -> WorkingO
         time_in_force=preview.time_in_force,
         estimated_notional=preview.estimated_notional,
         dry_run=False,
-        broker_order_id=broker_order_id,
+        broker_order_id=order_out.order_id,
         status=order_out.state,
-        message="Live order submitted via SnapTrade.",
+        message=f"Live order submitted via {preview.broker_name}.",
         raw_response=raw,
     )
     return order_out
@@ -846,7 +826,7 @@ def get_open_orders(
     for row in dq.order_by(DryRunOrder.updated_at.desc()).all():
         results.append(_dry_run_to_working_order(row))
 
-    # 2. Live open orders from active SnapTrade accounts
+    # 2. Live open orders from active broker accounts
     accounts_map = get_user_accounts_map(user, db)
     active_accounts = [
         (aid, meta)
@@ -854,25 +834,14 @@ def get_open_orders(
         if not meta.get("disabled")
         and (not account_id or account_id.upper() == "ALL" or aid == account_id)
     ]
-    if active_accounts:
+    for aid, meta in active_accounts:
         try:
-            secret = decrypt_secret(user.snaptrade_user_secret)
+            live_orders = broker_manager.get_open_orders(
+                user, aid, meta["account_name"], meta["broker_name"]
+            )
+            results.extend(live_orders)
         except Exception:
-            secret = None
-        if secret:
-            for aid, meta in active_accounts:
-                try:
-                    raw_orders = snaptrade.get_orders(user.snaptrade_user_id, secret, aid, state="open")
-                    for raw in raw_orders:
-                        if not isinstance(raw, dict):
-                            continue
-                        norm = _normalize_live_snaptrade_order(
-                            raw, aid, meta["account_name"], meta["broker_name"]
-                        )
-                        if norm.state == "working":
-                            results.append(norm)
-                except Exception:
-                    continue
+            continue
 
     results.sort(key=lambda o: o.updated_at or "", reverse=True)
     return results
@@ -913,9 +882,8 @@ def cancel_order(user: AppUser, account_id: str, order_id: str, db: Session) -> 
         return {"success": True, "order_id": order_id, "state": "canceled", "dry_run": True}
 
     meta = resolve_account_meta(user, account_id, db)
-    secret = decrypt_secret(user.snaptrade_user_secret)
     try:
-        raw = snaptrade.cancel_order(user.snaptrade_user_id, secret, account_id, order_id)
+        raw = broker_manager.cancel_order(user, account_id, order_id)
     except Exception as e:
         _log_audit(
             db,
@@ -941,7 +909,7 @@ def cancel_order(user: AppUser, account_id: str, order_id: str, db: Session) -> 
         dry_run=False,
         broker_order_id=order_id,
         status="canceled",
-        message="Live order canceled via SnapTrade.",
+        message=f"Live order canceled via {meta['broker_name']}.",
         raw_response=raw,
     )
     return {"success": True, "order_id": order_id, "state": "canceled", "dry_run": False}
@@ -1026,15 +994,15 @@ def replace_order(
         )
         return order_out
 
-    # Live replace via SnapTrade
+    # Live replace via BrokerManager
     meta = resolve_account_meta(user, account_id, db)
-    secret = decrypt_secret(user.snaptrade_user_secret)
     try:
-        raw = snaptrade.replace_equity_order(
-            user_id=user.snaptrade_user_id,
-            user_secret=secret,
+        order_out, raw = broker_manager.replace_equity_order(
+            user=user,
             account_id=account_id,
-            brokerage_order_id=order_id,
+            account_name=meta["account_name"],
+            broker_name=meta["broker_name"],
+            order_id=order_id,
             symbol=norm["symbol"],
             side=norm["side"],
             order_type=norm["order_type"],
@@ -1042,6 +1010,8 @@ def replace_order(
             time_in_force=norm["time_in_force"],
             limit_price=norm["limit_price"],
             stop_price=norm["stop_price"],
+            extended_hours=bool(req.extended_hours),
+            estimated_notional=est_notional,
         )
     except Exception as e:
         _log_audit(
@@ -1066,32 +1036,6 @@ def replace_order(
         )
         raise RuntimeError(f"Broker replace failed: {e}") from e
 
-    new_id = str(raw.get("brokerage_order_id") or raw.get("id") or order_id)
-    now_iso = _now().isoformat()
-    order_out = WorkingOrder(
-        id=new_id,
-        order_id=new_id,
-        broker_name=meta["broker_name"],
-        account_id=account_id,
-        account_name=meta["account_name"],
-        ticker=norm["symbol"],
-        asset_type="stock",
-        side=norm["side"],
-        order_type=norm["order_type"],
-        quantity=norm["quantity"],
-        limit_price=norm["limit_price"],
-        stop_price=norm["stop_price"],
-        net_amount=est_notional,
-        time_in_force=norm["time_in_force"],
-        extended_hours=bool(req.extended_hours),
-        state=_normalize_snaptrade_state(raw.get("status") or "PENDING"),
-        raw_state=str(raw.get("status") or "REPLACED"),
-        dry_run=False,
-        created_at=now_iso,
-        updated_at=now_iso,
-        cancelable=True,
-        replaceable=True,
-    )
     _log_audit(
         db,
         user_id=user.id,
@@ -1108,9 +1052,9 @@ def replace_order(
         time_in_force=norm["time_in_force"],
         estimated_notional=est_notional,
         dry_run=False,
-        broker_order_id=new_id,
+        broker_order_id=order_out.order_id,
         status=order_out.state,
-        message=f"Live order {order_id} replaced via SnapTrade.",
+        message=f"Live order {order_id} replaced via {meta['broker_name']}.",
         raw_response=raw,
     )
     return order_out

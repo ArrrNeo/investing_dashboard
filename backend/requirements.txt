@@ -14,3 +14,7 @@ psycopg2-binary>=2.9.9
 redis>=5.0.0
 alembic>=1.13.0
 bcrypt>=4.0.0
+# Direct broker providers (Robinhood + Schwab)
+robin-stocks>=3.4.0
+pyotp>=2.9.0
+requests>=2.31.0

@@ -1,7 +1,6 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import func
 
 from models.database import get_db
 from models.orm_models import (
@@ -9,8 +8,8 @@ from models.orm_models import (
     PositionCache, TickerMarketData, TickerDetails, TickerFundamentals,
 )
 from models.schemas import Position, PortfolioResponse
-from services.auth_service import get_current_user, decrypt_secret
-from services.snaptrade_service import snaptrade
+from services.auth_service import get_current_user
+from services.brokers import broker_manager
 from services.trading_service import get_user_accounts_map, _infer_broker_from_name
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
@@ -78,25 +77,23 @@ def _parse_position(raw: dict, account_id: str, account_name: str) -> Position |
 
 def _cold_start_fetch(user: AppUser, db: Session, account_id: str | None = None) -> None:
     """
-    Fetch positions live from SnapTrade and write them into positions_cache.
+    Fetch positions live from active broker providers and write them into positions_cache.
     Only called when the cache is empty (first ever load).
     """
-    from models.orm_models import PositionCache
-    user_secret = decrypt_secret(user.snaptrade_user_secret)
     try:
-        accounts = snaptrade.get_accounts(user.snaptrade_user_id, user_secret)
+        accounts = broker_manager.get_accounts(user)
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"SnapTrade error: {e}")
+        raise HTTPException(status_code=502, detail=f"Broker error: {e}")
 
     now = datetime.now(timezone.utc)
     for acct in accounts:
         if account_id and acct["id"] != account_id:
             continue
-        acct_id   = acct["id"]
+        acct_id = acct["id"]
         acct_name = acct.get("name", acct_id)
         try:
-            raw_positions = snaptrade.get_positions(user.snaptrade_user_id, user_secret, acct_id)
-            cash = snaptrade.get_cash_balance(user.snaptrade_user_id, user_secret, acct_id)
+            norm_positions = broker_manager.get_positions(user, acct_id)
+            cash = broker_manager.get_cash_balance(user, acct_id)
         except Exception:
             continue
 
@@ -117,29 +114,27 @@ def _cold_start_fetch(user: AppUser, db: Session, account_id: str | None = None)
 
         # Aggregate multiple lots of the same (ticker, asset_type) into one row
         agg: dict[tuple, dict] = {}
-        for raw in raw_positions:
-            pos = _parse_position(raw, acct_id, acct_name)
-            if not pos:
-                continue
-            # Options: each leg (strike/expiry/type) is its own row — don't merge spread legs
-            if pos.asset_type == "option":
-                key = (pos.ticker, pos.asset_type, pos.strike_price, pos.expiry_date, pos.option_type)
+        for pos in norm_positions:
+            if pos["asset_type"] == "option":
+                key = (pos["ticker"], pos["asset_type"], pos.get("strike_price"), pos.get("expiry_date"), pos.get("option_type"))
             else:
-                key = (pos.ticker, pos.asset_type)
+                key = (pos["ticker"], pos["asset_type"])
             if key not in agg:
                 agg[key] = {
-                    "ticker": pos.ticker, "asset_type": pos.asset_type,
-                    "description": pos.description,
-                    "option_type": pos.option_type, "strike_price": pos.strike_price,
-                    "expiry_date": pos.expiry_date, "days_to_expiry": pos.days_to_expiry,
+                    "ticker": pos["ticker"], "asset_type": pos["asset_type"],
+                    "description": pos.get("description") or pos["ticker"],
+                    "option_type": pos.get("option_type"), "strike_price": pos.get("strike_price"),
+                    "expiry_date": pos.get("expiry_date"), "days_to_expiry": pos.get("days_to_expiry"),
                     "units": 0.0, "cost_basis_total": 0.0, "market_value": 0.0,
-                    "unrealized_pnl": 0.0, "price": pos.price,
+                    "unrealized_pnl": 0.0, "price": float(pos.get("price") or 0.0),
                 }
             r = agg[key]
-            r["units"]          += pos.units
-            r["cost_basis_total"] += pos.average_purchase_price * pos.units
-            r["market_value"]   += pos.market_value
-            r["unrealized_pnl"] += pos.unrealized_pnl
+            units = float(pos.get("units") or 0.0)
+            cost_basis = float(pos.get("cost_basis") or 0.0)
+            r["units"] += units
+            r["cost_basis_total"] += cost_basis * units
+            r["market_value"] += float(pos.get("market_value") or 0.0)
+            r["unrealized_pnl"] += float(pos.get("unrealized_pnl") or 0.0)
 
         for r in agg.values():
             avg_cost = r["cost_basis_total"] / r["units"] if r["units"] else 0.0

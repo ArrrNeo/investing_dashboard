@@ -19,7 +19,98 @@ export default function SettingsPage() {
     if (!localStorage.getItem("token")) router.push("/login");
   }, [router]);
 
-  // ── Broker connections ────────────────────────────────────────────────────
+  // ── Direct Broker Providers (Robinhood + Schwab) ──────────────────────────
+
+  const { data: directStatus } = useQuery({
+    queryKey: ["direct-brokers-status"],
+    queryFn: api.brokers.directStatus,
+  });
+
+  const [rhMfa, setRhMfa] = useState("");
+  const [rhMsg, setRhMsg] = useState<string | null>(null);
+  const [schwabKey, setSchwabKey] = useState("");
+  const [schwabSecret, setSchwabSecret] = useState("");
+  const [schwabCb, setSchwabCb] = useState("");
+  const [schwabCode, setSchwabCode] = useState("");
+  const [schwabMsg, setSchwabMsg] = useState<string | null>(null);
+
+  const rhStatus = directStatus?.providers?.robinhood;
+  const schwabStatus = directStatus?.providers?.schwab;
+
+  useEffect(() => {
+    if (schwabStatus?.callback_url && !schwabCb) {
+      setSchwabCb(schwabStatus.callback_url);
+    }
+  }, [schwabStatus, schwabCb]);
+
+  const rhLoginMutation = useMutation({
+    mutationFn: (force: boolean) =>
+      api.brokers.robinhoodLogin({ mfa_code: rhMfa.trim() || undefined, force }),
+    onSuccess: () => {
+      setRhMsg("Robinhood connected and accounts synced.");
+      setRhMfa("");
+      qc.invalidateQueries({ queryKey: ["direct-brokers-status"] });
+      qc.invalidateQueries({ queryKey: ["accounts"] });
+      qc.invalidateQueries({ queryKey: ["portfolio"] });
+    },
+    onError: (e) => setRhMsg(`Error: ${e instanceof Error ? e.message : String(e)}`),
+  });
+
+  const schwabConfigMutation = useMutation({
+    mutationFn: () =>
+      api.brokers.schwabConfig({
+        app_key: schwabKey.trim() || undefined,
+        app_secret: schwabSecret.trim() || undefined,
+        callback_url: schwabCb.trim() || undefined,
+      }),
+    onSuccess: () => {
+      setSchwabMsg("Schwab credentials saved.");
+      setSchwabKey("");
+      setSchwabSecret("");
+      qc.invalidateQueries({ queryKey: ["direct-brokers-status"] });
+    },
+    onError: (e) => setSchwabMsg(`Error: ${e instanceof Error ? e.message : String(e)}`),
+  });
+
+  const schwabOAuthOpenMutation = useMutation({
+    mutationFn: api.brokers.schwabAuthUrl,
+    onSuccess: (data) => {
+      window.open(data.authorize_url, "_blank", "noopener,noreferrer");
+      setSchwabMsg("Schwab login opened in a new tab. Paste the redirected callback URL below.");
+    },
+    onError: (e) => setSchwabMsg(`Error: ${e instanceof Error ? e.message : String(e)}`),
+  });
+
+  const schwabExchangeMutation = useMutation({
+    mutationFn: () => api.brokers.schwabExchange(schwabCode.trim()),
+    onSuccess: () => {
+      setSchwabMsg("Schwab OAuth connected and positions sync queued.");
+      setSchwabCode("");
+      qc.invalidateQueries({ queryKey: ["direct-brokers-status"] });
+      qc.invalidateQueries({ queryKey: ["accounts"] });
+      qc.invalidateQueries({ queryKey: ["portfolio"] });
+    },
+    onError: (e) => setSchwabMsg(`Error: ${e instanceof Error ? e.message : String(e)}`),
+  });
+
+  const schwabRefreshMutation = useMutation({
+    mutationFn: api.brokers.schwabRefresh,
+    onSuccess: () => {
+      setSchwabMsg("Schwab access token refreshed.");
+      qc.invalidateQueries({ queryKey: ["direct-brokers-status"] });
+    },
+    onError: (e) => setSchwabMsg(`Error: ${e instanceof Error ? e.message : String(e)}`),
+  });
+
+  const syncPositionsMutation = useMutation({
+    mutationFn: api.brokers.syncPositions,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["accounts"] });
+      qc.invalidateQueries({ queryKey: ["portfolio"] });
+    },
+  });
+
+  // ── Broker connections (SnapTrade) ────────────────────────────────────────
 
   const { data: connections = [], isLoading: connLoading } = useQuery({
     queryKey: ["broker-connections"],
@@ -110,10 +201,218 @@ export default function SettingsPage() {
       <Nav />
       <main className="w-full space-y-8 px-6 py-6">
 
-        {/* ── Broker Connections ─────────────────────────────────────────── */}
+        {/* ── Direct Broker Providers (Robinhood & Charles Schwab) ────────── */}
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold">Direct Broker Providers</h2>
+              <p className="text-xs text-gray-400">
+                Active providers: <span className="font-mono text-indigo-300">{(directStatus?.active_providers || []).join(", ") || "loading…"}</span>
+                {" · "}Configurable via <span className="font-mono">BROKER_PROVIDERS</span> in <span className="font-mono">secrets.json</span>.
+              </p>
+            </div>
+            <button
+              onClick={() => syncPositionsMutation.mutate()}
+              disabled={syncPositionsMutation.isPending}
+              className="rounded-lg border border-indigo-700 bg-indigo-950/50 px-3 py-1.5 text-sm font-medium text-indigo-200 hover:bg-indigo-900/50 disabled:opacity-50"
+            >
+              {syncPositionsMutation.isPending ? "Queueing…" : "Sync Positions Now"}
+            </button>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            {/* Robinhood Direct Card */}
+            <div className="rounded-xl border border-gray-800 bg-gray-900 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="flex items-center gap-2 font-semibold">
+                    <span>Robinhood</span>
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                      rhStatus?.authenticated
+                        ? "bg-emerald-900/60 text-emerald-300"
+                        : "bg-amber-900/60 text-amber-300"
+                    }`}>
+                      {rhStatus?.authenticated ? "Connected" : "Not Connected"}
+                    </span>
+                  </div>
+                  <div className="text-xs text-gray-400 mt-0.5">
+                    Direct robin_stocks · dynamic account discovery (no account IDs needed)
+                  </div>
+                </div>
+              </div>
+
+              {rhStatus?.accounts && rhStatus.accounts.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {rhStatus.accounts.map((name) => (
+                    <span key={name} className="rounded-md border border-gray-800 bg-gray-950/70 px-2 py-0.5 text-xs text-gray-300">
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {rhStatus?.cred_path && (
+                <div className="text-[11px] text-gray-500">
+                  Credentials file: <span className="font-mono">{rhStatus.cred_path}</span>
+                </div>
+              )}
+
+              {rhStatus?.last_error && (
+                <div className="rounded border border-red-900/70 bg-red-950/40 px-2.5 py-1.5 text-xs text-red-300">
+                  {rhStatus.last_error}
+                </div>
+              )}
+              {rhMsg && (
+                <div className="rounded border border-indigo-900/70 bg-indigo-950/40 px-2.5 py-1.5 text-xs text-indigo-200">
+                  {rhMsg}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  value={rhMfa}
+                  onChange={(e) => setRhMfa(e.target.value)}
+                  placeholder="Optional 6-digit MFA code"
+                  className="w-44 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
+                />
+                <button
+                  onClick={() => rhLoginMutation.mutate(false)}
+                  disabled={rhLoginMutation.isPending}
+                  className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
+                >
+                  {rhLoginMutation.isPending ? "Logging in…" : "Connect / Refresh"}
+                </button>
+                <button
+                  onClick={() => rhLoginMutation.mutate(true)}
+                  disabled={rhLoginMutation.isPending}
+                  className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800 disabled:opacity-50"
+                >
+                  Force Fresh Login
+                </button>
+              </div>
+            </div>
+
+            {/* Charles Schwab Direct Card */}
+            <div className="rounded-xl border border-gray-800 bg-gray-900 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="flex items-center gap-2 font-semibold">
+                    <span>Charles Schwab</span>
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                      schwabStatus?.authenticated
+                        ? schwabStatus.needs_reauth
+                          ? "bg-amber-900/60 text-amber-300"
+                          : "bg-sky-900/60 text-sky-300"
+                        : "bg-gray-800 text-gray-400"
+                    }`}>
+                      {schwabStatus?.authenticated
+                        ? schwabStatus.refresh_expires_in_hours != null
+                          ? `Connected (${schwabStatus.refresh_expires_in_hours}h left)`
+                          : "Connected"
+                        : schwabStatus?.configured
+                          ? "OAuth Needed"
+                          : "Not Configured"}
+                    </span>
+                  </div>
+                  <div className="text-xs text-gray-400 mt-0.5">
+                    Official Schwab Trader API v1 &amp; Market Data API v1 (OAuth 2.0)
+                  </div>
+                </div>
+                {schwabStatus?.authenticated && (
+                  <button
+                    onClick={() => schwabRefreshMutation.mutate()}
+                    disabled={schwabRefreshMutation.isPending}
+                    className="rounded-lg border border-gray-700 px-2.5 py-1 text-xs text-gray-300 hover:bg-gray-800"
+                  >
+                    Refresh Token
+                  </button>
+                )}
+              </div>
+
+              {schwabStatus?.accounts && schwabStatus.accounts.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {schwabStatus.accounts.map((name) => (
+                    <span key={name} className="rounded-md border border-gray-800 bg-gray-950/70 px-2 py-0.5 text-xs text-gray-300">
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {schwabStatus?.last_error && (
+                <div className="rounded border border-red-900/70 bg-red-950/40 px-2.5 py-1.5 text-xs text-red-300">
+                  {schwabStatus.last_error}
+                </div>
+              )}
+              {schwabMsg && (
+                <div className="rounded border border-indigo-900/70 bg-indigo-950/40 px-2.5 py-1.5 text-xs text-indigo-200">
+                  {schwabMsg}
+                </div>
+              )}
+
+              {/* Step 1: App Key / Secret */}
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  value={schwabKey}
+                  onChange={(e) => setSchwabKey(e.target.value)}
+                  placeholder={schwabStatus?.app_key_masked ? `App Key (${schwabStatus.app_key_masked})` : "Schwab App Key"}
+                  className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
+                />
+                <input
+                  type="password"
+                  value={schwabSecret}
+                  onChange={(e) => setSchwabSecret(e.target.value)}
+                  placeholder={schwabStatus?.configured ? "App Secret (saved)" : "Schwab App Secret"}
+                  className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div className="flex gap-2">
+                <input
+                  value={schwabCb}
+                  onChange={(e) => setSchwabCb(e.target.value)}
+                  placeholder="Callback URL (e.g. https://127.0.0.1:8000/api/brokers/schwab/callback)"
+                  className="flex-1 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
+                />
+                <button
+                  onClick={() => schwabConfigMutation.mutate()}
+                  disabled={schwabConfigMutation.isPending}
+                  className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700"
+                >
+                  Save Keys
+                </button>
+              </div>
+
+              {/* Step 2: OAuth Login + Paste Callback URL */}
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  onClick={() => schwabOAuthOpenMutation.mutate()}
+                  disabled={!schwabStatus?.configured || schwabOAuthOpenMutation.isPending}
+                  className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-600 disabled:opacity-40"
+                >
+                  1. Open Schwab OAuth Login
+                </button>
+                <input
+                  value={schwabCode}
+                  onChange={(e) => setSchwabCode(e.target.value)}
+                  placeholder="2. Paste redirected callback URL or auth code"
+                  className="flex-1 min-w-48 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
+                />
+                <button
+                  onClick={() => schwabExchangeMutation.mutate()}
+                  disabled={!schwabCode.trim() || schwabExchangeMutation.isPending}
+                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
+                >
+                  Complete OAuth
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ── SnapTrade Broker Connections (Fallback) ────────────────────── */}
         <section className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold">Broker Connections</h2>
+            <h2 className="text-lg font-semibold">SnapTrade Connections <span className="text-xs font-normal text-gray-500">(optional fallback)</span></h2>
             <button
               onClick={() => syncMutation.mutate()}
               disabled={syncMutation.isPending}

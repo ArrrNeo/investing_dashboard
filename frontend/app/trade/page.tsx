@@ -70,9 +70,9 @@ export default function TradingDeskPage() {
     queryFn: api.accounts.list,
   });
 
-  const { data: connections = [] } = useQuery({
-    queryKey: ["broker-connections"],
-    queryFn: api.brokers.connections,
+  const { data: directStatus } = useQuery({
+    queryKey: ["direct-brokers-status"],
+    queryFn: api.brokers.directStatus,
   });
 
   const { data: settings } = useQuery({
@@ -273,26 +273,30 @@ export default function TradingDeskPage() {
 
             {/* Broker Readiness Pills */}
             <div className="flex flex-wrap items-center gap-2">
-              {connections.map((c) => {
-                const isTrade = c.connection_type === "trade" && c.status === "active";
-                const isDisabled = c.status === "disabled";
+              {(directStatus?.active_providers || []).map((pid) => {
+                const p = directStatus?.providers?.[pid];
+                if (!p) return null;
                 return (
                   <Link
-                    key={c.id}
+                    key={pid}
                     href="/settings"
                     className="flex items-center gap-1.5 rounded-lg border border-gray-800 bg-gray-950/60 px-2.5 py-1 text-xs hover:border-gray-700"
                   >
-                    <BrokerBadge broker={c.broker_name} compact />
+                    <BrokerBadge broker={p.display_name} compact />
                     <span
                       className={
-                        isDisabled
-                          ? "text-amber-400"
-                          : isTrade
-                            ? "text-emerald-400"
-                            : "text-gray-400"
+                        p.authenticated
+                          ? p.needs_reauth
+                            ? "text-amber-400"
+                            : "text-emerald-400"
+                          : "text-amber-400"
                       }
                     >
-                      {isDisabled ? "Reconnect" : isTrade ? "Trade Ready" : "Read-Only"}
+                      {p.authenticated
+                        ? `${p.account_count} acct${p.account_count !== 1 ? "s" : ""} · Trade Ready`
+                        : p.configured
+                          ? "Login Needed"
+                          : "Setup Needed"}
                     </span>
                   </Link>
                 );

@@ -66,6 +66,12 @@ class Settings(BaseSettings):
     # Phase 5: open registration for new app users (default off)
     REGISTRATION_OPEN: bool = False
 
+    # Pluggable broker providers: comma-separated list of: robinhood, schwab, snaptrade
+    BROKER_PROVIDERS: str = "robinhood,schwab"
+    ROBINHOOD_CRED_PATH: str = str(Path.home() / ".robinhood_cred.json")
+    SCHWAB_SECRETS_PATH: str = str(Path(__file__).parent / "schwab_secrets.json")
+    SCHWAB_TOKENS_PATH: str = str(Path(__file__).parent / "schwab_tokens.json")
+
     model_config = {"extra": "ignore"}
 
 

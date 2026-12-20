@@ -32,7 +32,7 @@ from models.orm_models import (
     TickerFundamentals, WorkerJob, HistoricalSnapshot, AccountActivity,
     ValuationHistory,
 )
-from services.snaptrade_service import snaptrade
+from services.brokers import broker_manager
 from services.polygon_service import polygon
 from services.simfin_service import simfin
 from services.fmp_service import fmp
@@ -240,17 +240,28 @@ def _option_cost_basis_from_activities(
 
 
 def _sync_user_positions(user: AppUser, db):
-    user_secret = decrypt_secret(user.snaptrade_user_secret)
-    accounts = snaptrade.get_accounts(user.snaptrade_user_id, user_secret)
+    accounts = broker_manager.get_accounts(user)
+    if not accounts:
+        log.warning(f"positions: no accounts returned for user {user.username}; keeping existing cache")
+        return
+
     now = _now()
     today = now.strftime("%Y-%m-%d")
+    active_ids = {acct["id"] for acct in accounts}
+
+    # Prune cached positions belonging to accounts no longer returned by active providers
+    # (e.g., after switching from SnapTrade UUIDs to direct RH_/SCHWAB_ providers).
+    db.query(PositionCache).filter(
+        PositionCache.user_id == user.id,
+        ~PositionCache.account_id.in_(active_ids),
+    ).delete(synchronize_session=False)
 
     for acct in accounts:
         acct_id = acct["id"]
         acct_name = acct.get("name", acct_id)
         try:
-            raw_positions = snaptrade.get_positions(user.snaptrade_user_id, user_secret, acct_id)
-            cash = snaptrade.get_cash_balance(user.snaptrade_user_id, user_secret, acct_id)
+            norm_positions = broker_manager.get_positions(user, acct_id)
+            cash = broker_manager.get_cash_balance(user, acct_id)
         except Exception as e:
             log.warning(f"positions: fetch failed {acct_name}: {e}")
             continue
@@ -281,11 +292,23 @@ def _sync_user_positions(user: AppUser, db):
 
         # Aggregate multiple lots of the same (ticker, asset_type) into one row
         agg: dict[tuple, dict] = {}
-        for raw in raw_positions:
-            row = _parse_position_row(raw, acct_id, acct_name)
-            if not row:
-                continue
-            # Options need strike+expiry+type in key so spread legs aren't merged
+        for pos in norm_positions:
+            row = {
+                "account_id": acct_id,
+                "account_name": acct_name,
+                "ticker": pos["ticker"],
+                "asset_type": pos["asset_type"],
+                "units": float(pos.get("units") or 0.0),
+                "price": float(pos.get("price") or 0.0),
+                "cost_basis": float(pos.get("cost_basis") or 0.0),
+                "market_value": float(pos.get("market_value") or 0.0),
+                "unrealized_pnl": float(pos.get("unrealized_pnl") or 0.0),
+                "description": pos.get("description") or pos["ticker"],
+                "option_type": pos.get("option_type"),
+                "strike_price": pos.get("strike_price"),
+                "expiry_date": pos.get("expiry_date"),
+                "days_to_expiry": pos.get("days_to_expiry"),
+            }
             if row["asset_type"] == "option":
                 key = (row["ticker"], row["asset_type"],
                        row.get("strike_price"), row.get("expiry_date"), row.get("option_type"))
@@ -295,26 +318,28 @@ def _sync_user_positions(user: AppUser, db):
                 agg[key] = dict(row, units=0.0, cost_basis_total=0.0,
                                 market_value=0.0, unrealized_pnl=0.0)
             a = agg[key]
-            a["units"]           += row["units"]
-            a["cost_basis_total"] += row["cost_basis"] * row["units"]
-            a["market_value"]    += row["market_value"]
-            a["unrealized_pnl"]  += row["unrealized_pnl"]
+            a["units"] += row["units"]
+            a["cost_basis_total"] += row["cost_basis"] * abs(row["units"])
+            a["market_value"] += row["market_value"]
+            a["unrealized_pnl"] += row["unrealized_pnl"]
 
         for a in agg.values():
             if a["asset_type"] == "option":
-                # Derive cost basis from activity history (SnapTrade doesn't send it)
-                activity_cost = _option_cost_basis_from_activities(
-                    user.id, a["account_id"], a["ticker"],
-                    a.get("strike_price"), a.get("expiry_date"), a.get("option_type"),
-                    db,
-                )
-                avg_cost = activity_cost or 0.0
+                # Prefer direct provider cost basis if available, else derive from activities
+                if a["cost_basis_total"] > 0 and a["units"]:
+                    avg_cost = round(a["cost_basis_total"] / abs(a["units"]), 4)
+                else:
+                    activity_cost = _option_cost_basis_from_activities(
+                        user.id, a["account_id"], a["ticker"],
+                        a.get("strike_price"), a.get("expiry_date"), a.get("option_type"),
+                        db,
+                    )
+                    avg_cost = activity_cost or 0.0
             else:
                 avg_cost = a["cost_basis_total"] / a["units"] if a["units"] else 0.0
 
             if avg_cost and a["price"]:
                 pnl_dollar = round((a["price"] - avg_cost) * abs(a["units"]), 2)
-                # For short legs (negative units), gain when price falls below cost
                 if a["units"] and a["units"] < 0:
                     pnl_dollar = round((avg_cost - a["price"]) * abs(a["units"]), 2)
                 pnl_pct = round(pnl_dollar / (avg_cost * abs(a["units"])) * 100, 2) if avg_cost else 0.0
@@ -353,7 +378,7 @@ def _sync_user_positions(user: AppUser, db):
                     ))
 
         db.commit()
-        log.info(f"positions: {acct_name} ({len(raw_positions)} positions, cash={cash:.2f})")
+        log.info(f"positions: {acct_name} ({len(norm_positions)} positions, cash={cash:.2f})")
 
 
 # ---------------------------------------------------------------------------
@@ -621,11 +646,10 @@ def job_activities():
     try:
         for user in _all_users(db):
             try:
-                user_secret = decrypt_secret(user.snaptrade_user_secret)
-                accounts = snaptrade.get_accounts(user.snaptrade_user_id, user_secret)
+                accounts = broker_manager.get_accounts(user)
                 for acct in accounts:
                     sync_account(
-                        user.id, user_secret,
+                        user,
                         acct["id"], acct.get("name", acct["id"]),
                         db,
                     )

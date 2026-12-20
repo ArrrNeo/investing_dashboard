@@ -76,6 +76,32 @@ export interface BrokerConnection {
   connected_at: string;
 }
 
+export interface DirectProviderStatus {
+  provider: string;
+  display_name: string;
+  enabled: boolean;
+  configured: boolean;
+  authenticated: boolean;
+  tradable: boolean;
+  account_count: number;
+  accounts: string[];
+  last_error: string | null;
+  api_type: string;
+  // Robinhood specific
+  cred_path?: string;
+  // Schwab specific
+  needs_reauth?: boolean;
+  refresh_expires_in_hours?: number | null;
+  refresh_expires_at?: string | null;
+  callback_url?: string;
+  app_key_masked?: string;
+}
+
+export interface DirectBrokersStatus {
+  active_providers: string[];
+  providers: Record<string, DirectProviderStatus>;
+}
+
 export interface AuthStatus {
   id: string;
   username: string;

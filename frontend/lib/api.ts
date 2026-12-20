@@ -2,6 +2,8 @@ import type {
   Account,
   PortfolioResponse,
   BrokerConnection,
+  DirectBrokersStatus,
+  DirectProviderStatus,
   AuthStatus,
   Order,
   Note,
@@ -93,6 +95,27 @@ export const api = {
       request<PortfolioResponse>(`/api/portfolio/ALL/accounts`),
   },
   brokers: {
+    directStatus: () => request<DirectBrokersStatus>("/api/brokers/direct/status"),
+    robinhoodLogin: (body?: { mfa_code?: string; force?: boolean }) =>
+      request<{ success: boolean; status?: DirectProviderStatus; error?: string }>(
+        "/api/brokers/robinhood/login",
+        { method: "POST", body: JSON.stringify(body || {}) }
+      ),
+    schwabConfig: (body: { app_key?: string; app_secret?: string; callback_url?: string }) =>
+      request<DirectProviderStatus>("/api/brokers/schwab/config", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    schwabAuthUrl: () => request<{ authorize_url: string }>("/api/brokers/schwab/auth-url"),
+    schwabExchange: (code_or_url: string) =>
+      request<DirectProviderStatus>("/api/brokers/schwab/exchange", {
+        method: "POST",
+        body: JSON.stringify({ code_or_url }),
+      }),
+    schwabRefresh: () =>
+      request<DirectProviderStatus>("/api/brokers/schwab/refresh", { method: "POST" }),
+    syncPositions: () =>
+      request<{ status: string }>("/api/brokers/sync-positions", { method: "POST" }),
     connections: () => request<BrokerConnection[]>("/api/brokers/connections"),
     sync: () => request<{ synced: number }>("/api/brokers/sync", { method: "POST" }),
     connect: (broker: string, connectionType: "read" | "trade" = "read", reconnect?: string) =>

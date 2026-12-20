@@ -4,6 +4,8 @@ sample_cmds.py
 backend/.fernet.key
 backend/.jwt_secret
 backend/.admin_creds
+backend/schwab_secrets.json
+backend/schwab_tokens.json
 
 # Database
 *.db

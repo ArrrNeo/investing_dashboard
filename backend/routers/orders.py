@@ -6,7 +6,6 @@ Activities provide full history (11k+ records) vs the broker-capped ~92
 from the orders API.
 """
 import threading
-from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -14,7 +13,7 @@ from sqlalchemy import func
 from models.database import get_db
 from models.orm_models import AppUser, AccountActivity
 from models.schemas import Order, TradeSide, TickerTradeStats, TradeStatsResponse
-from services.auth_service import get_current_user, decrypt_secret
+from services.auth_service import get_current_user
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -45,12 +44,14 @@ def _activity_to_order(row: AccountActivity) -> Order | None:
     )
 
 
-def _bg_sync(user_id: str, enc_secret: str) -> None:
+def _bg_sync(user_id: str) -> None:
     from models.database import SessionLocal
     from services.activity_service import sync_all_accounts
     db = SessionLocal()
     try:
-        sync_all_accounts(user_id, enc_secret, db)
+        user = db.get(AppUser, user_id)
+        if user:
+            sync_all_accounts(user, db)
     finally:
         db.close()
 
@@ -72,11 +73,11 @@ def get_trade_stats(
     ).scalar() or 0
 
     if not has_data:
-        sync_all_accounts(current_user.id, current_user.snaptrade_user_secret, db, force=True)
+        sync_all_accounts(current_user, db, force=True)
     else:
         t = threading.Thread(
             target=_bg_sync,
-            args=(current_user.id, current_user.snaptrade_user_secret),
+            args=(current_user.id,),
             daemon=True,
         )
         t.start()
@@ -142,7 +143,7 @@ def get_orders(
 def trigger_sync(current_user: AppUser = Depends(get_current_user)):
     t = threading.Thread(
         target=_bg_sync,
-        args=(current_user.id, current_user.snaptrade_user_secret),
+        args=(current_user.id,),
         daemon=True,
     )
     t.start()
