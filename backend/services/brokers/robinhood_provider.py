@@ -75,7 +75,10 @@ class RobinhoodDirectProvider(BrokerProvider):
             return {}
         try:
             with open(self.cred_path, "r") as f:
-                return json.load(f)
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("robinhood"), dict):
+                return data["robinhood"]
+            return data if isinstance(data, dict) else {}
         except Exception as e:
             self._last_error = f"Failed to read {self.cred_path}: {e}"
             return {}

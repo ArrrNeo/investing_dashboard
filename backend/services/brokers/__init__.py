@@ -21,9 +21,9 @@ from services.brokers.snaptrade_provider import SnapTradeProvider
 
 class BrokerManager:
     def __init__(self) -> None:
-        self.robinhood = RobinhoodDirectProvider(cred_path=settings.ROBINHOOD_CRED_PATH)
+        self.robinhood = RobinhoodDirectProvider(cred_path=settings.BROKER_CREDENTIALS_PATH)
         self.schwab = SchwabDirectProvider(
-            secrets_path=settings.SCHWAB_SECRETS_PATH,
+            secrets_path=settings.BROKER_CREDENTIALS_PATH,
             tokens_path=settings.SCHWAB_TOKENS_PATH,
         )
         self.snaptrade = SnapTradeProvider()

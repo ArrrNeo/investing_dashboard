@@ -69,14 +69,21 @@ class SchwabDirectProvider(BrokerProvider):
 
     # --- Config & Token Storage ---
 
-    def _load_secrets(self) -> dict[str, Any]:
+    def _load_root_file(self) -> dict[str, Any]:
         if not os.path.exists(self.secrets_path):
             return {}
         try:
             with open(self.secrets_path, "r") as f:
-                return json.load(f)
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
         except Exception:
             return {}
+
+    def _load_secrets(self) -> dict[str, Any]:
+        root = self._load_root_file()
+        if isinstance(root.get("schwab"), dict):
+            return root["schwab"]
+        return root
 
     def save_config(
         self,
@@ -84,15 +91,26 @@ class SchwabDirectProvider(BrokerProvider):
         app_secret: str | None = None,
         callback_url: str | None = None,
     ) -> dict[str, Any]:
-        existing = self._load_secrets()
-        updated = {
+        root = self._load_root_file()
+        existing = root.get("schwab") if isinstance(root.get("schwab"), dict) else root
+        updated_schwab = {
             "APP_KEY": app_key.strip() if app_key else existing.get("APP_KEY", ""),
             "APP_SECRET": app_secret.strip() if app_secret else existing.get("APP_SECRET", ""),
             "CALLBACK_URL": (callback_url or existing.get("CALLBACK_URL") or DEFAULT_CALLBACK_URL).strip(),
         }
+        # Preserve other broker sections (e.g. "robinhood") in unified ~/.broker_credentials.json
+        if "robinhood" in root or "schwab" in root or not root:
+            root["schwab"] = updated_schwab
+            to_write = root
+        else:
+            to_write = updated_schwab
         os.makedirs(os.path.dirname(os.path.abspath(self.secrets_path)), exist_ok=True)
         with open(self.secrets_path, "w") as f:
-            json.dump(updated, f, indent=2)
+            json.dump(to_write, f, indent=2)
+        try:
+            os.chmod(self.secrets_path, 0o600)
+        except OSError:
+            pass
         return self.get_auth_status()
 
     def _load_tokens(self) -> dict[str, Any]:
@@ -127,6 +145,10 @@ class SchwabDirectProvider(BrokerProvider):
         os.makedirs(os.path.dirname(os.path.abspath(self.tokens_path)), exist_ok=True)
         with open(self.tokens_path, "w") as f:
             json.dump(stored, f, indent=2)
+        try:
+            os.chmod(self.tokens_path, 0o600)
+        except OSError:
+            pass
         return stored
 
     def _basic_auth_header(self) -> str:
