@@ -9,6 +9,9 @@ from models.schemas import (
     EquityOrderRequest,
     OrderPreviewResponse,
     QuoteResponse,
+    RecurringCreateRequest,
+    RecurringSchedule,
+    RecurringUpdateRequest,
     ReplaceOrderRequest,
     TradingSettingsOut,
     TradingSettingsUpdate,
@@ -124,3 +127,64 @@ def get_audit_log(
     db: Session = Depends(get_db),
 ):
     return trading_service.get_audit_log(current_user.id, db, limit=limit, account_id=account_id)
+
+
+# ---------------------------------------------------------------------------
+# Recurring Buys (Robinhood)
+# ---------------------------------------------------------------------------
+
+@router.get("/recurring", response_model=list[RecurringSchedule])
+def list_recurring_schedules(
+    account_id: str | None = Query(default=None),
+    current_user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        return trading_service.get_recurring_schedules(current_user, db, account_id=account_id)
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/recurring", response_model=RecurringSchedule)
+def create_recurring_schedule(
+    body: RecurringCreateRequest,
+    current_user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        return trading_service.create_recurring_schedule(current_user, body, db)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.patch("/recurring/{schedule_id}", response_model=RecurringSchedule)
+def update_recurring_schedule(
+    schedule_id: str,
+    body: RecurringUpdateRequest,
+    current_user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        return trading_service.update_recurring_schedule(current_user, schedule_id, body, db)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.delete("/recurring/{schedule_id}")
+def delete_recurring_schedule(
+    schedule_id: str,
+    account_id: str | None = Query(default=None),
+    symbol: str | None = Query(default=None),
+    current_user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        return trading_service.delete_recurring_schedule(
+            current_user, schedule_id, db, account_id=account_id, symbol=symbol
+        )
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))

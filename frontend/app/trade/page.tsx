@@ -7,6 +7,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Nav } from "@/components/Nav";
 import { BrokerBadge } from "@/components/BrokerBadge";
 import { TradeModal } from "@/components/TradeModal";
+import { RecurringBuysPanel } from "@/components/RecurringBuysPanel";
 import { api } from "@/lib/api";
 import type { WorkingOrder } from "@/lib/types";
 
@@ -52,7 +53,7 @@ export default function TradingDeskPage() {
     if (!localStorage.getItem("token")) router.push("/login");
   }, [router]);
 
-  const [tab, setTab] = useState<"open" | "audit">("open");
+  const [tab, setTab] = useState<"open" | "recurring" | "audit">("open");
   const [accountFilter, setAccountFilter] = useState("ALL");
   const [tradeOpen, setTradeOpen] = useState(false);
 
@@ -87,6 +88,15 @@ export default function TradingDeskPage() {
   } = useQuery({
     queryKey: ["open-orders", accountFilter],
     queryFn: () => api.trading.openOrders(accountFilter),
+  });
+
+  const {
+    data: recurringSchedules = [],
+    isLoading: recurringLoading,
+    refetch: refetchRecurring,
+  } = useQuery({
+    queryKey: ["recurring-schedules", accountFilter],
+    queryFn: () => api.trading.recurring.list(accountFilter),
   });
 
   const {
@@ -197,6 +207,7 @@ export default function TradingDeskPage() {
             <button
               onClick={() => {
                 refetchOpen();
+                refetchRecurring();
                 refetchAudit();
               }}
               className="rounded-lg border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-800"
@@ -318,6 +329,16 @@ export default function TradingDeskPage() {
             Working Orders ({openOrders.length})
           </button>
           <button
+            onClick={() => setTab("recurring")}
+            className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
+              tab === "recurring"
+                ? "border-indigo-500 text-white"
+                : "border-transparent text-gray-400 hover:text-gray-200"
+            }`}
+          >
+            Recurring Buys ({recurringSchedules.length})
+          </button>
+          <button
             onClick={() => setTab("audit")}
             className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
               tab === "audit"
@@ -329,8 +350,15 @@ export default function TradingDeskPage() {
           </button>
         </div>
 
-        {/* Working Orders Table */}
-        {tab === "open" ? (
+        {/* Working Orders / Recurring Buys / Audit Log */}
+        {tab === "recurring" ? (
+          <RecurringBuysPanel
+            schedules={recurringSchedules}
+            isLoading={recurringLoading}
+            accounts={accounts}
+            dryRun={dryRun}
+          />
+        ) : tab === "open" ? (
           openLoading ? (
             <div className="py-16 text-center text-sm text-gray-400">Loading working orders…</div>
           ) : (

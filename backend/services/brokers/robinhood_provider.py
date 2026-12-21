@@ -16,11 +16,13 @@ import json
 import os
 import threading
 import time
+import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import pyotp
+import requests
 import robin_stocks.robinhood as r
 
 from models.orm_models import AppUser
@@ -819,3 +821,164 @@ class RobinhoodDirectProvider(BrokerProvider):
             extended_hours=extended_hours,
             estimated_notional=estimated_notional,
         )
+
+    # --- Recurring Investment Schedules (bonfire.robinhood.com) ---
+
+    def _bonfire_headers(self) -> dict[str, str]:
+        if not self._ensure_authenticated():
+            raise RuntimeError("Robinhood is not authenticated.")
+        from robin_stocks.robinhood.helper import SESSION
+
+        auth_header = SESSION.headers.get("Authorization")
+        if not auth_header:
+            raise RuntimeError("Missing Robinhood Authorization session token.")
+        return {
+            "Authorization": auth_header,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+
+    @staticmethod
+    def _parse_money(val: Any) -> float:
+        if val is None:
+            return 0.0
+        if isinstance(val, dict):
+            return float(val.get("amount") or 0.0)
+        return float(val or 0.0)
+
+    def _normalize_recurring(self, raw: dict[str, Any], directory: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        acc_num = str(raw.get("account_number") or raw.get("rhs_account_number") or "")
+        acct_id = f"RH_{acc_num}" if acc_num else "RH_UNKNOWN"
+        acct_info = directory.get(acct_id)
+        if acct_info:
+            acct_name = acct_info["name"]
+        else:
+            raw_type = (raw.get("account_type") or "brokerage").lower()
+            acct_name = _ACCOUNT_TYPE_LABELS.get(raw_type, f"Robinhood ...{acc_num[-4:]}" if acc_num else "Robinhood")
+
+        target = raw.get("investment_target") or {}
+        ticker = (target.get("instrument_symbol") or "").upper()
+        inst_id = target.get("instrument_id")
+
+        qty_raw = raw.get("total_purchased_quantity")
+        return {
+            "id": str(raw.get("id") or ""),
+            "broker_name": "Robinhood",
+            "account_id": acct_id,
+            "account_name": acct_name,
+            "ticker": ticker,
+            "instrument_id": inst_id,
+            "state": (raw.get("state") or "unknown").lower(),
+            "frequency": (raw.get("frequency") or "daily").lower(),
+            "amount": round(self._parse_money(raw.get("amount")), 2),
+            "source_of_funds": (raw.get("source_of_funds") or "buying_power").lower(),
+            "start_date": raw.get("start_date") or raw.get("first_investment_date"),
+            "next_investment_date": raw.get("next_investment_date"),
+            "total_invested": round(self._parse_money(raw.get("total_invested")), 2),
+            "total_purchased_quantity": float(qty_raw) if qty_raw is not None else None,
+            "paused_reason": raw.get("paused_reason"),
+            "updated_at": raw.get("updated_at") or raw.get("created_at"),
+            "dry_run": False,
+        }
+
+    def get_recurring_schedules(self, account_id: str | None = None) -> list[dict[str, Any]]:
+        headers = self._bonfire_headers()
+        directory = self._refresh_account_directory()
+        url: str | None = "https://bonfire.robinhood.com/recurring_schedules/"
+        all_rows: list[dict[str, Any]] = []
+        pages = 0
+        while url and pages < 20:
+            resp = requests.get(url, headers=headers, timeout=15)
+            if not resp.ok:
+                raise RuntimeError(f"Robinhood recurring fetch failed ({resp.status_code}): {resp.text[:300]}")
+            data = resp.json() or {}
+            items = data.get("results", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+            for item in items:
+                if isinstance(item, dict):
+                    norm = self._normalize_recurring(item, directory)
+                    if account_id and account_id.upper() != "ALL" and norm["account_id"] != account_id:
+                        continue
+                    all_rows.append(norm)
+            url = data.get("next") if isinstance(data, dict) else None
+            pages += 1
+        # Sort active first, then by ticker
+        all_rows.sort(key=lambda x: (0 if x["state"] == "active" else 1, x["ticker"]))
+        return all_rows
+
+    def _resolve_instrument_id_by_symbol(self, symbol: str) -> str:
+        sym = symbol.upper()
+        instruments = r.stocks.get_instruments_by_symbols(sym) or []
+        for inst in instruments:
+            if isinstance(inst, dict) and inst.get("id"):
+                return str(inst["id"])
+        raise ValueError(f"Could not find Robinhood instrument ID for ticker '{sym}'.")
+
+    def create_recurring_schedule(
+        self,
+        account_id: str,
+        symbol: str,
+        amount: float,
+        frequency: str,
+        start_date: str | None = None,
+        source_of_funds: str = "buying_power",
+    ) -> tuple[dict[str, Any], Any]:
+        headers = self._bonfire_headers()
+        acc_num = self._extract_account_number(account_id)
+        sym = symbol.upper()
+        inst_id = self._resolve_instrument_id_by_symbol(sym)
+        payload: dict[str, Any] = {
+            "ref_id": str(uuid.uuid4()),
+            "amount": {"amount": f"{float(amount):.2f}", "currency_code": "USD"},
+            "frequency": frequency.lower(),
+            "start_date": start_date or date.today().isoformat(),
+            "investment_target": {
+                "instrument_id": inst_id,
+                "instrument_symbol": sym,
+                "target_type": "instrument",
+            },
+            "source_of_funds": source_of_funds.lower(),
+        }
+        url = f"https://bonfire.robinhood.com/recurring_schedules/?account_number={acc_num}"
+        resp = requests.post(url, headers=headers, json=payload, timeout=15)
+        if not resp.ok:
+            raise RuntimeError(f"Robinhood create recurring buy failed ({resp.status_code}): {resp.text[:400]}")
+        raw = resp.json()
+        directory = self._refresh_account_directory()
+        return self._normalize_recurring(raw, directory), raw
+
+    def update_recurring_schedule(
+        self,
+        schedule_id: str,
+        state: str | None = None,
+        amount: float | None = None,
+        frequency: str | None = None,
+    ) -> tuple[dict[str, Any], Any]:
+        headers = self._bonfire_headers()
+        payload: dict[str, Any] = {}
+        if state is not None:
+            payload["state"] = state.lower()
+        if amount is not None:
+            payload["amount"] = {"amount": f"{float(amount):.2f}", "currency_code": "USD"}
+        if frequency is not None:
+            payload["frequency"] = frequency.lower()
+        if not payload:
+            raise ValueError("Provide at least one field to update (state, amount, or frequency).")
+
+        url = f"https://bonfire.robinhood.com/recurring_schedules/{schedule_id}/"
+        resp = requests.patch(url, headers=headers, json=payload, timeout=15)
+        if not resp.ok:
+            raise RuntimeError(f"Robinhood update recurring buy failed ({resp.status_code}): {resp.text[:400]}")
+        raw = resp.json() if resp.text else {"id": schedule_id, **payload}
+        directory = self._refresh_account_directory()
+        return self._normalize_recurring(raw, directory), raw
+
+    def delete_recurring_schedule(self, schedule_id: str) -> Any:
+        headers = self._bonfire_headers()
+        url = f"https://bonfire.robinhood.com/recurring_schedules/{schedule_id}/"
+        resp = requests.delete(url, headers=headers, timeout=15)
+        if resp.status_code == 405:
+            # Fallback if Robinhood requires state=canceled via PATCH instead of DELETE
+            resp = requests.patch(url, headers=headers, json={"state": "canceled"}, timeout=15)
+        if not resp.ok:
+            raise RuntimeError(f"Robinhood delete recurring buy failed ({resp.status_code}): {resp.text[:400]}")
+        return resp.json() if resp.text else {"deleted": True, "id": schedule_id}

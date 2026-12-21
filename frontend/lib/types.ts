@@ -322,3 +322,42 @@ export interface AuditLogEntry {
   status: string;
   message: string | null;
 }
+
+// ── Recurring Buys (Robinhood) ──────────────────────────────────────────────
+
+export interface RecurringSchedule {
+  id: string;
+  broker_name: string;
+  account_id: string;
+  account_name: string;
+  ticker: string;
+  instrument_id: string | null;
+  state: "active" | "paused" | "canceled" | string;
+  frequency: "daily" | "weekly" | "biweekly" | "monthly" | string;
+  amount: number;
+  source_of_funds: string;
+  start_date: string | null;
+  next_investment_date: string | null;
+  total_invested: number;
+  total_purchased_quantity: number | null;
+  paused_reason: string | null;
+  updated_at: string | null;
+  dry_run: boolean;
+}
+
+export interface RecurringCreateRequest {
+  account_id: string;
+  symbol: string;
+  amount: number;
+  frequency: "daily" | "weekly" | "biweekly" | "monthly";
+  start_date?: string | null;
+  source_of_funds?: string;
+}
+
+export interface RecurringUpdateRequest {
+  state?: "active" | "paused";
+  amount?: number;
+  frequency?: "daily" | "weekly" | "biweekly" | "monthly";
+  account_id?: string;
+  symbol?: string;
+}

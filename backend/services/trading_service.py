@@ -28,6 +28,9 @@ from models.schemas import (
     EquityOrderRequest,
     OrderPreviewResponse,
     QuoteResponse,
+    RecurringCreateRequest,
+    RecurringSchedule,
+    RecurringUpdateRequest,
     ReplaceOrderRequest,
     TradingSettingsOut,
     TradingSettingsUpdate,
@@ -1058,3 +1061,335 @@ def replace_order(
         raw_response=raw,
     )
     return order_out
+
+
+# ---------------------------------------------------------------------------
+# Recurring Buys (Robinhood direct + Dry-Run & Audit Log guardrails)
+# ---------------------------------------------------------------------------
+
+VALID_RECURRING_FREQUENCIES = {"daily", "weekly", "biweekly", "monthly"}
+VALID_RECURRING_STATES = {"active", "paused"}
+
+
+def get_recurring_schedules(
+    user: AppUser,
+    db: Session,
+    account_id: str | None = None,
+) -> list[RecurringSchedule]:
+    rows = broker_manager.get_recurring_schedules(account_id=account_id)
+    return [RecurringSchedule(**r) for r in rows]
+
+
+def create_recurring_schedule(
+    user: AppUser,
+    req: RecurringCreateRequest,
+    db: Session,
+) -> RecurringSchedule:
+    cfg = get_or_create_settings(user.id, db)
+    meta = resolve_account_meta(user, req.account_id, db)
+    sym = (req.symbol or "").strip().upper()
+    freq = (req.frequency or "daily").strip().lower()
+    amt = round(float(req.amount or 0.0), 2)
+
+    errors: list[str] = []
+    if not sym or len(sym) > 12:
+        errors.append("Valid equity ticker symbol is required.")
+    if amt < 1.0:
+        errors.append("Recurring buy amount must be at least $1.00.")
+    if freq not in VALID_RECURRING_FREQUENCIES:
+        errors.append(f"Frequency must be one of: {', '.join(sorted(VALID_RECURRING_FREQUENCIES))}.")
+    if cfg.max_order_notional > 0 and amt > cfg.max_order_notional:
+        errors.append(
+            f"Recurring buy amount (${amt:,.2f}) exceeds Max Order Cap (${cfg.max_order_notional:,.2f})."
+        )
+    if not req.account_id.startswith("RH_"):
+        errors.append("Recurring buys are currently supported on direct Robinhood accounts only.")
+
+    if errors:
+        reason = "; ".join(errors)
+        _log_audit(
+            db,
+            user_id=user.id,
+            action="REJECTED",
+            broker_name=meta["broker_name"],
+            account_id=req.account_id,
+            account_name=meta["account_name"],
+            symbol=sym,
+            side="BUY",
+            order_type=f"recurring_{freq}",
+            estimated_notional=amt,
+            dry_run=bool(cfg.dry_run_mode),
+            status="rejected",
+            message=reason,
+        )
+        raise ValueError(reason)
+
+    if cfg.dry_run_mode:
+        sim_id = f"DRY-REC-{uuid.uuid4().hex[:8].upper()}"
+        now_iso = _now().isoformat()
+        sched = RecurringSchedule(
+            id=sim_id,
+            broker_name="Robinhood",
+            account_id=req.account_id,
+            account_name=meta["account_name"],
+            ticker=sym,
+            state="active",
+            frequency=freq,
+            amount=amt,
+            source_of_funds=(req.source_of_funds or "buying_power").lower(),
+            start_date=req.start_date or _now().date().isoformat(),
+            next_investment_date=req.start_date or _now().date().isoformat(),
+            total_invested=0.0,
+            updated_at=now_iso,
+            dry_run=True,
+        )
+        _log_audit(
+            db,
+            user_id=user.id,
+            action="RECURRING_CREATE",
+            broker_name="Robinhood",
+            account_id=req.account_id,
+            account_name=meta["account_name"],
+            symbol=sym,
+            side="BUY",
+            order_type=f"recurring_{freq}",
+            estimated_notional=amt,
+            dry_run=True,
+            broker_order_id=sim_id,
+            status="simulated",
+            message=f"Dry-Run: would create ${amt:.2f} {freq} recurring buy for {sym}.",
+            raw_response=sched.model_dump(),
+        )
+        return sched
+
+    try:
+        norm, raw = broker_manager.create_recurring_schedule(
+            account_id=req.account_id,
+            symbol=sym,
+            amount=amt,
+            frequency=freq,
+            start_date=req.start_date,
+            source_of_funds=req.source_of_funds or "buying_power",
+        )
+    except Exception as e:
+        _log_audit(
+            db,
+            user_id=user.id,
+            action="RECURRING_CREATE",
+            broker_name="Robinhood",
+            account_id=req.account_id,
+            account_name=meta["account_name"],
+            symbol=sym,
+            side="BUY",
+            order_type=f"recurring_{freq}",
+            estimated_notional=amt,
+            dry_run=False,
+            status="error",
+            message=str(e),
+        )
+        raise RuntimeError(f"Failed to create recurring buy: {e}") from e
+
+    sched = RecurringSchedule(**norm)
+    _log_audit(
+        db,
+        user_id=user.id,
+        action="RECURRING_CREATE",
+        broker_name="Robinhood",
+        account_id=sched.account_id,
+        account_name=sched.account_name,
+        symbol=sched.ticker,
+        side="BUY",
+        order_type=f"recurring_{sched.frequency}",
+        estimated_notional=sched.amount,
+        dry_run=False,
+        broker_order_id=sched.id,
+        status=sched.state,
+        message=f"Created live ${sched.amount:.2f} {sched.frequency} recurring buy for {sched.ticker}.",
+        raw_response=raw,
+    )
+    return sched
+
+
+def update_recurring_schedule(
+    user: AppUser,
+    schedule_id: str,
+    req: RecurringUpdateRequest,
+    db: Session,
+) -> RecurringSchedule:
+    cfg = get_or_create_settings(user.id, db)
+    state = req.state.strip().lower() if req.state is not None else None
+    freq = req.frequency.strip().lower() if req.frequency is not None else None
+    amt = round(float(req.amount), 2) if req.amount is not None else None
+
+    if state is not None and state not in VALID_RECURRING_STATES:
+        raise ValueError("State must be 'active' or 'paused'.")
+    if freq is not None and freq not in VALID_RECURRING_FREQUENCIES:
+        raise ValueError(f"Frequency must be one of: {', '.join(sorted(VALID_RECURRING_FREQUENCIES))}.")
+    if amt is not None:
+        if amt < 1.0:
+            raise ValueError("Recurring buy amount must be at least $1.00.")
+        if cfg.max_order_notional > 0 and amt > cfg.max_order_notional:
+            raise ValueError(
+                f"Recurring buy amount (${amt:,.2f}) exceeds Max Order Cap (${cfg.max_order_notional:,.2f})."
+            )
+    if state is None and freq is None and amt is None:
+        raise ValueError("Provide at least one field to update (state, amount, or frequency).")
+
+    acct_id = req.account_id or "RH"
+    meta = resolve_account_meta(user, acct_id, db)
+    sym = (req.symbol or "").upper() or None
+
+    if cfg.dry_run_mode:
+        changes = ", ".join(
+            part
+            for part in [
+                f"state={state}" if state else "",
+                f"amount=${amt:.2f}" if amt is not None else "",
+                f"frequency={freq}" if freq else "",
+            ]
+            if part
+        )
+        sched = RecurringSchedule(
+            id=schedule_id,
+            broker_name="Robinhood",
+            account_id=acct_id,
+            account_name=meta["account_name"],
+            ticker=sym or "N/A",
+            state=state or "active",
+            frequency=freq or "daily",
+            amount=amt or 0.0,
+            updated_at=_now().isoformat(),
+            dry_run=True,
+        )
+        _log_audit(
+            db,
+            user_id=user.id,
+            action="RECURRING_UPDATE",
+            broker_name="Robinhood",
+            account_id=acct_id,
+            account_name=meta["account_name"],
+            symbol=sym,
+            side="BUY",
+            order_type=f"recurring_{freq}" if freq else "recurring",
+            estimated_notional=amt,
+            dry_run=True,
+            broker_order_id=schedule_id,
+            status="simulated",
+            message=f"Dry-Run: would update recurring schedule ({changes}).",
+        )
+        return sched
+
+    try:
+        norm, raw = broker_manager.update_recurring_schedule(
+            schedule_id=schedule_id,
+            state=state,
+            amount=amt,
+            frequency=freq,
+        )
+    except Exception as e:
+        _log_audit(
+            db,
+            user_id=user.id,
+            action="RECURRING_UPDATE",
+            broker_name="Robinhood",
+            account_id=acct_id,
+            account_name=meta["account_name"],
+            symbol=sym,
+            side="BUY",
+            order_type=f"recurring_{freq}" if freq else "recurring",
+            estimated_notional=amt,
+            dry_run=False,
+            broker_order_id=schedule_id,
+            status="error",
+            message=str(e),
+        )
+        raise RuntimeError(f"Failed to update recurring buy: {e}") from e
+
+    sched = RecurringSchedule(**norm)
+    _log_audit(
+        db,
+        user_id=user.id,
+        action="RECURRING_UPDATE",
+        broker_name="Robinhood",
+        account_id=sched.account_id,
+        account_name=sched.account_name,
+        symbol=sched.ticker or sym,
+        side="BUY",
+        order_type=f"recurring_{sched.frequency}",
+        estimated_notional=sched.amount,
+        dry_run=False,
+        broker_order_id=sched.id,
+        status=sched.state,
+        message=f"Updated live recurring buy {sched.ticker} -> {sched.state} (${sched.amount:.2f} {sched.frequency}).",
+        raw_response=raw,
+    )
+    return sched
+
+
+def delete_recurring_schedule(
+    user: AppUser,
+    schedule_id: str,
+    db: Session,
+    account_id: str | None = None,
+    symbol: str | None = None,
+) -> dict[str, Any]:
+    cfg = get_or_create_settings(user.id, db)
+    acct_id = account_id or "RH"
+    meta = resolve_account_meta(user, acct_id, db)
+    sym = (symbol or "").upper() or None
+
+    if cfg.dry_run_mode:
+        _log_audit(
+            db,
+            user_id=user.id,
+            action="RECURRING_DELETE",
+            broker_name="Robinhood",
+            account_id=acct_id,
+            account_name=meta["account_name"],
+            symbol=sym,
+            side="BUY",
+            order_type="recurring",
+            dry_run=True,
+            broker_order_id=schedule_id,
+            status="simulated",
+            message=f"Dry-Run: would delete recurring schedule {schedule_id}.",
+        )
+        return {"success": True, "id": schedule_id, "dry_run": True}
+
+    try:
+        raw = broker_manager.delete_recurring_schedule(schedule_id=schedule_id)
+    except Exception as e:
+        _log_audit(
+            db,
+            user_id=user.id,
+            action="RECURRING_DELETE",
+            broker_name="Robinhood",
+            account_id=acct_id,
+            account_name=meta["account_name"],
+            symbol=sym,
+            side="BUY",
+            order_type="recurring",
+            dry_run=False,
+            broker_order_id=schedule_id,
+            status="error",
+            message=str(e),
+        )
+        raise RuntimeError(f"Failed to delete recurring buy: {e}") from e
+
+    _log_audit(
+        db,
+        user_id=user.id,
+        action="RECURRING_DELETE",
+        broker_name="Robinhood",
+        account_id=acct_id,
+        account_name=meta["account_name"],
+        symbol=sym,
+        side="BUY",
+        order_type="recurring",
+        dry_run=False,
+        broker_order_id=schedule_id,
+        status="canceled",
+        message=f"Deleted live recurring schedule {schedule_id}.",
+        raw_response=raw,
+    )
+    return {"success": True, "id": schedule_id, "dry_run": False}

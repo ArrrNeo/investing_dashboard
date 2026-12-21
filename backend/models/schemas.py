@@ -369,3 +369,42 @@ class AuditLogEntry(BaseModel):
     broker_order_id: Optional[str] = None
     status: str
     message: Optional[str] = None
+
+
+# --- Recurring Buys (Robinhood) ---
+
+class RecurringSchedule(BaseModel):
+    id: str
+    broker_name: str = "Robinhood"
+    account_id: str
+    account_name: str
+    ticker: str
+    instrument_id: Optional[str] = None
+    state: str                         # active | paused | canceled
+    frequency: str                     # daily | weekly | biweekly | monthly
+    amount: float
+    source_of_funds: str = "buying_power"
+    start_date: Optional[str] = None
+    next_investment_date: Optional[str] = None
+    total_invested: float = 0.0
+    total_purchased_quantity: Optional[float] = None
+    paused_reason: Optional[str] = None
+    updated_at: Optional[str] = None
+    dry_run: bool = False
+
+
+class RecurringCreateRequest(BaseModel):
+    account_id: str
+    symbol: str
+    amount: float
+    frequency: str = "daily"           # daily | weekly | biweekly | monthly
+    start_date: Optional[str] = None   # YYYY-MM-DD
+    source_of_funds: str = "buying_power"
+
+
+class RecurringUpdateRequest(BaseModel):
+    state: Optional[str] = None        # active | paused
+    amount: Optional[float] = None
+    frequency: Optional[str] = None    # daily | weekly | biweekly | monthly
+    account_id: Optional[str] = None
+    symbol: Optional[str] = None

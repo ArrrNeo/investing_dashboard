@@ -21,6 +21,9 @@ import type {
   OrderPreview,
   WorkingOrder,
   AuditLogEntry,
+  RecurringSchedule,
+  RecurringCreateRequest,
+  RecurringUpdateRequest,
 } from "./types";
 
 // Empty base — all /api/* calls are proxied to the backend by Next.js rewrites.
@@ -206,6 +209,32 @@ export const api = {
       const params = new URLSearchParams({ limit: String(limit) });
       if (accountId && accountId !== "ALL") params.set("account_id", accountId);
       return request<AuditLogEntry[]>(`/api/trading/audit?${params.toString()}`);
+    },
+    recurring: {
+      list: (accountId?: string) => {
+        const qs = accountId && accountId !== "ALL" ? `?account_id=${encodeURIComponent(accountId)}` : "";
+        return request<RecurringSchedule[]>(`/api/trading/recurring${qs}`);
+      },
+      create: (body: RecurringCreateRequest) =>
+        request<RecurringSchedule>("/api/trading/recurring", {
+          method: "POST",
+          body: JSON.stringify(body),
+        }),
+      update: (scheduleId: string, body: RecurringUpdateRequest) =>
+        request<RecurringSchedule>(`/api/trading/recurring/${encodeURIComponent(scheduleId)}`, {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        }),
+      remove: (scheduleId: string, accountId?: string, symbol?: string) => {
+        const params = new URLSearchParams();
+        if (accountId) params.set("account_id", accountId);
+        if (symbol) params.set("symbol", symbol);
+        const qs = params.toString() ? `?${params.toString()}` : "";
+        return request<{ success: boolean; id: string; dry_run: boolean }>(
+          `/api/trading/recurring/${encodeURIComponent(scheduleId)}${qs}`,
+          { method: "DELETE" }
+        );
+      },
     },
   },
 };

@@ -192,5 +192,49 @@ class BrokerManager:
             estimated_notional=estimated_notional,
         )
 
+    # --- Recurring Investment Schedules (Robinhood direct) ---
+
+    def get_recurring_schedules(self, account_id: str | None = None) -> list[dict[str, Any]]:
+        if "robinhood" not in self.active_provider_ids():
+            return []
+        if not self.robinhood._ensure_authenticated():
+            return []
+        return self.robinhood.get_recurring_schedules(account_id=account_id)
+
+    def create_recurring_schedule(
+        self,
+        account_id: str,
+        symbol: str,
+        amount: float,
+        frequency: str,
+        start_date: str | None = None,
+        source_of_funds: str = "buying_power",
+    ) -> tuple[dict[str, Any], Any]:
+        return self.robinhood.create_recurring_schedule(
+            account_id=account_id,
+            symbol=symbol,
+            amount=amount,
+            frequency=frequency,
+            start_date=start_date,
+            source_of_funds=source_of_funds,
+        )
+
+    def update_recurring_schedule(
+        self,
+        schedule_id: str,
+        state: str | None = None,
+        amount: float | None = None,
+        frequency: str | None = None,
+    ) -> tuple[dict[str, Any], Any]:
+        return self.robinhood.update_recurring_schedule(
+            schedule_id=schedule_id,
+            state=state,
+            amount=amount,
+            frequency=frequency,
+        )
+
+    def delete_recurring_schedule(self, schedule_id: str) -> Any:
+        return self.robinhood.delete_recurring_schedule(schedule_id=schedule_id)
+
 
 broker_manager = BrokerManager()
