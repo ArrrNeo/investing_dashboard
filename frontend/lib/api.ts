@@ -24,6 +24,7 @@ import type {
   RecurringSchedule,
   RecurringCreateRequest,
   RecurringUpdateRequest,
+  SignalsResponse,
 } from "./types";
 
 // Empty base — all /api/* calls are proxied to the backend by Next.js rewrites.
@@ -235,6 +236,13 @@ export const api = {
           { method: "DELETE" }
         );
       },
+    },
+  },
+  signals: {
+    list: (accountId = "ALL", lookbackDays = 730) => {
+      const params = new URLSearchParams({ lookback_days: String(lookbackDays) });
+      if (accountId && accountId !== "ALL") params.set("account_id", accountId);
+      return request<SignalsResponse>(`/api/signals?${params.toString()}`);
     },
   },
 };

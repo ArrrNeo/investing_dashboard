@@ -361,3 +361,67 @@ export interface RecurringUpdateRequest {
   account_id?: string;
   symbol?: string;
 }
+
+// ── Opportunities / Signals ─────────────────────────────────────────────────
+
+export interface OpportunityItem {
+  ticker: string;
+  description: string;
+  asset_type: string;
+  primary_account_id: string;
+  accounts: string[];
+  units: number;
+  price: number;
+  market_value: number;
+  portfolio_weight_pct: number;
+  average_cost: number;
+  unrealized_pnl: number;
+  unrealized_pnl_pct: number;
+
+  rsi: number | null;
+  week_52_low: number | null;
+  week_52_high: number | null;
+  drawdown_pct: number | null;
+  range_52w_pct: number | null;
+  one_month_change: number | null;
+  one_year_change: number | null;
+
+  pe_current: number | null;
+  pe_median: number | null;
+  pe_min: number | null;
+  pe_max: number | null;
+  pe_percentile: number | null;
+
+  ps_current: number | null;
+  ps_median: number | null;
+  ps_min: number | null;
+  ps_max: number | null;
+  ps_percentile: number | null;
+
+  val_percentile: number | null;
+  valuation_days: number;
+
+  revenue_growth_pct: number | null;
+  ni_growth_pct: number | null;
+  financials_improving: boolean;
+
+  avg_recent_buy: number | null;
+  vs_recent_buy_pct: number | null;
+
+  signal: "dislocation" | "accumulate" | "trim" | "hold" | string;
+  dislocation_flag: boolean;
+  accumulate_score: number;
+  trim_score: number;
+  reasons: string[];
+}
+
+export interface SignalsResponse {
+  lookback_days: number;
+  total_portfolio_value: number;
+  analyzed_count: number;
+  dislocation_count: number;
+  accumulate_count: number;
+  trim_count: number;
+  hold_count: number;
+  items: OpportunityItem[];
+}

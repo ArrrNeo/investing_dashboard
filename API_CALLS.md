@@ -142,3 +142,4 @@ Subsequent loads (within cache TTL, same day):
 | `trading_settings` | `PUT /api/trading/settings` | `trading_service` guardrails & UI | Per-user; `dry_run_mode=True` by default |
 | `dry_run_orders` | `trading_service` (place/replace/cancel in dry-run) | `GET /api/trading/orders/open` | Permanent; enables full simulated order testing |
 | `order_audit_log` | `trading_service` (all place/replace/cancel/rejected events) | `GET /api/trading/audit` | Immutable audit history |
+| Signals engine (`GET /api/signals`) | Local read-only computation across `positions_cache`, `valuation_history`, `ticker_market_data`, `ticker_fundamentals`, `account_activities` | `/signals` page | Zero external API calls; computes 1Y/2Y/All valuation percentiles, Buy/Trim scores, and Value Dislocation flags |

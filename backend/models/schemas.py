@@ -408,3 +408,72 @@ class RecurringUpdateRequest(BaseModel):
     frequency: Optional[str] = None    # daily | weekly | biweekly | monthly
     account_id: Optional[str] = None
     symbol: Optional[str] = None
+
+
+# --- Opportunities / Signals ---
+
+class OpportunityItem(BaseModel):
+    ticker: str
+    description: str
+    asset_type: str
+    primary_account_id: str
+    accounts: list[str] = []
+    units: float
+    price: float
+    market_value: float
+    portfolio_weight_pct: float
+    average_cost: float
+    unrealized_pnl: float
+    unrealized_pnl_pct: float
+
+    # Technicals & Drawdown
+    rsi: Optional[float] = None
+    week_52_low: Optional[float] = None
+    week_52_high: Optional[float] = None
+    drawdown_pct: Optional[float] = None         # % below 52-wk high (negative)
+    range_52w_pct: Optional[float] = None        # 0-100 position inside 52-wk range
+    one_month_change: Optional[float] = None
+    one_year_change: Optional[float] = None
+
+    # Historic Valuation (vs own lookback history)
+    pe_current: Optional[float] = None
+    pe_median: Optional[float] = None
+    pe_min: Optional[float] = None
+    pe_max: Optional[float] = None
+    pe_percentile: Optional[float] = None        # 0 (cheapest) .. 100 (richest)
+
+    ps_current: Optional[float] = None
+    ps_median: Optional[float] = None
+    ps_min: Optional[float] = None
+    ps_max: Optional[float] = None
+    ps_percentile: Optional[float] = None        # 0 (cheapest) .. 100 (richest)
+
+    val_percentile: Optional[float] = None       # blended historic valuation %ile
+    valuation_days: int = 0
+
+    # Fundamental trajectory
+    revenue_growth_pct: Optional[float] = None   # YoY %
+    ni_growth_pct: Optional[float] = None        # TTM Net Income YoY %
+    financials_improving: bool = False
+
+    # Trade anchor
+    avg_recent_buy: Optional[float] = None
+    vs_recent_buy_pct: Optional[float] = None
+
+    # Scores & classification
+    signal: str                                  # dislocation | accumulate | trim | hold
+    dislocation_flag: bool = False
+    accumulate_score: int = 0                    # 0..100
+    trim_score: int = 0                          # 0..100
+    reasons: list[str] = []
+
+
+class SignalsResponse(BaseModel):
+    lookback_days: int
+    total_portfolio_value: float
+    analyzed_count: int
+    dislocation_count: int
+    accumulate_count: int
+    trim_count: int
+    hold_count: int
+    items: list[OpportunityItem]

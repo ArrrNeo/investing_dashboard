@@ -8,6 +8,7 @@ import { useHideAmounts } from "@/lib/hideAmounts";
 
 const LINKS = [
   { href: "/",         label: "Portfolio"    },
+  { href: "/signals",  label: "Signals"      },
   { href: "/trade",    label: "Trading Desk" },
   { href: "/orders",   label: "Orders"       },
   { href: "/settings", label: "Settings"     },
