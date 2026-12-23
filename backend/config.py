@@ -71,6 +71,13 @@ class Settings(BaseSettings):
     BROKER_CREDENTIALS_PATH: str = str(Path.home() / ".broker_credentials.json")
     SCHWAB_TOKENS_PATH: str = str(Path.home() / ".tokens" / "schwab_tokens.json")
 
+    # Google Sheets dashboard export (disabled when GOOGLE_SHEETS_DASHBOARD_ID is unset)
+    GOOGLE_SHEETS_DASHBOARD_ID: Optional[str] = None
+    GOOGLE_CREDS_PATH: str = str(Path.home() / ".tokens" / "google-creds.json")
+    GOOGLE_SHEETS_TIMEZONE: str = "America/Los_Angeles"
+    GOOGLE_SHEETS_ORDERS_LIMIT: int = 500
+    GOOGLE_SHEETS_SYNC_INTERVAL_MINUTES: int = 15
+
     model_config = {"extra": "ignore"}
 
 

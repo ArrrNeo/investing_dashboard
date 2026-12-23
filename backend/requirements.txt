@@ -18,3 +18,5 @@ bcrypt>=4.0.0
 robin-stocks>=3.4.0
 pyotp>=2.9.0
 requests>=2.31.0
+# Google Sheets dashboard export
+gspread>=6.0

@@ -9,6 +9,7 @@ Schedule:
   - Market data:    daily at 16:30 ET + immediate on startup
   - Fundamentals:   daily at 17:00 ET + immediate on startup
   - Activities:     every 60 min
+  - Sheets export:  every 15 min (Mon–Fri 9:30–16:15 ET) + daily at 17:45 ET
   - Priority jobs:  poll every 30 s for user-triggered urgent jobs
 """
 
@@ -26,6 +27,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from config import settings
 from models.database import SessionLocal
 from models.orm_models import (
     AppUser, PositionCache, TickerMarketData, TickerDetails,
@@ -39,6 +41,10 @@ from services.fmp_service import fmp
 from services.yfinance_service import yfinance_svc
 from services.activity_service import sync_account
 from services.auth_service import decrypt_secret
+from services.sheets_export_service import (
+    export_user_dashboard,
+    is_sheets_export_configured,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -64,6 +70,17 @@ def _is_market_open() -> bool:
         return False
     mins = et.hour * 60 + et.minute
     return 9 * 60 + 30 <= mins < 16 * 60
+
+
+def _is_sheets_market_window() -> bool:
+    """Mon–Fri 9:30–16:15 ET so the closing-bell prices are captured."""
+    et = datetime.now(timezone.utc).astimezone(
+        __import__("zoneinfo").ZoneInfo("America/New_York")
+    )
+    if et.weekday() >= 5:
+        return False
+    mins = et.hour * 60 + et.minute
+    return 9 * 60 + 30 <= mins <= 16 * 60 + 15
 
 
 def _all_users(db) -> list[AppUser]:
@@ -661,6 +678,39 @@ def job_activities():
 
 
 # ---------------------------------------------------------------------------
+# Job: Google Sheets dashboard export
+# ---------------------------------------------------------------------------
+
+def job_sheets_export(force: bool = False):
+    if not is_sheets_export_configured():
+        return
+    if not force and not _is_sheets_market_window():
+        return
+
+    log.info("sheets_export: starting (force=%s)", force)
+    db = SessionLocal()
+    try:
+        users = _all_users(db)
+        if not users:
+            log.warning("sheets_export: no active users found")
+            return
+        user = users[0]
+        res = export_user_dashboard(db, user, dry_run=False)
+        c = res["counts"]
+        log.info(
+            "sheets_export: synced %d positions, %d signals, %d orders, %d recurring",
+            c["positions"],
+            c["signals"],
+            c["orders"],
+            c["recurring"],
+        )
+    except Exception as e:
+        log.error(f"sheets_export: failed: {e}")
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------------------
 # Job: Priority queue poll (user-triggered urgent jobs)
 # ---------------------------------------------------------------------------
 
@@ -683,6 +733,8 @@ def job_priority_poll():
                     _refresh_market_data(job.target, db)
                 elif job.job_type == "fundamentals" and job.target:
                     _refresh_fundamentals(job.target, db)
+                elif job.job_type == "sheets_export":
+                    job_sheets_export(force=True)
                 job.completed_at = _now()
                 db.commit()
                 log.info(f"priority job {job.id[:8]} ({job.job_type}) completed")
@@ -800,6 +852,7 @@ def main():
     job_fundamentals()
     job_activities()
     job_valuation_history()
+    job_sheets_export(force=True)
     log.info("initial cycle complete")
 
     scheduler = BlockingScheduler(timezone="UTC")
@@ -857,6 +910,26 @@ def main():
         job_valuation_history,
         trigger=CronTrigger(hour=17, minute=30, timezone="America/New_York"),
         id="valuation_history",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    # Google Sheets export: every 15 min during US market hours (Mon-Fri 9:30-16:15 ET)
+    scheduler.add_job(
+        job_sheets_export,
+        trigger=IntervalTrigger(minutes=settings.GOOGLE_SHEETS_SYNC_INTERVAL_MINUTES),
+        kwargs={"force": False},
+        id="sheets_export_market",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    # Google Sheets export: post-close nightly sync at 17:45 ET (after valuation_history)
+    scheduler.add_job(
+        job_sheets_export,
+        trigger=CronTrigger(hour=17, minute=45, timezone="America/New_York"),
+        kwargs={"force": True},
+        id="sheets_export_nightly",
         max_instances=1,
         coalesce=True,
     )

@@ -8,6 +8,9 @@ __pycache__
 .jwt_secret
 .fernet.key
 .admin_creds
-cache/polygon/
+schwab_secrets.json
+schwab_tokens.json
+google-creds.json
+cache/
 logs/
 .env

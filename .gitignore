@@ -6,6 +6,11 @@ backend/.jwt_secret
 backend/.admin_creds
 backend/schwab_secrets.json
 backend/schwab_tokens.json
+google-creds.json
+
+# Local reference copy (untracked)
+plaid/
+PLAID_SYNC_HANDOFF.md
 
 # Database
 *.db
