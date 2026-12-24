@@ -2,10 +2,9 @@
 
 A self-hosted, multi-broker portfolio analytics dashboard and central trading desk built with **Next.js 16**, **FastAPI**, and a cache-first background worker architecture.
 
-> ### 🚀 Live Demo
-> **[Explore the Live Demo Showcase →](https://arrrneo.github.io/investing_dashboard/)**
->
-> Zero login, zero API keys, and zero setup required. The hosted demo runs on a read-only, synthetic **$100,000** multi-broker portfolio (Robinhood + Charles Schwab) so you can click through every screen, chart, signal, and order preview right in your browser.
+> ### 🚀 Live Demo & Sample Dashboard Sheet
+> - **[Explore the Live Web Demo →](https://arrrneo.github.io/investing_dashboard/)** — Zero login, zero API keys, and zero setup required. Runs on a read-only, synthetic **$100,000** multi-broker portfolio (Robinhood + Charles Schwab) so you can click through every screen, chart, signal, and order preview right in your browser.
+> - **[View the Sample Google Sheet Dashboard →](https://docs.google.com/spreadsheets/d/14DlrsHpEqXcQvEy3NdHWU7Oxhq5jJk_FxICAcGvCN-c/edit?usp=sharing)** — Live-synced companion spreadsheet managed jointly by the app and Gemini LLM commentary (details below).
 
 ---
 
@@ -16,7 +15,9 @@ A self-hosted, multi-broker portfolio analytics dashboard and central trading de
 - **Deep Ticker Analysis & Charts (`/analysis/[ticker]`)** — Interactive Recharts views for daily OHLCV price + rolling RSI-14, multi-year P/E and P/S valuation history, quarterly TTM revenue & net income growth (YoY % and absolute), daily position value/P&L snapshots, and an editable investment thesis card.
 - **Central Trading Desk (`/trade`)** — Multi-broker equity order ticket (`Market`, `Limit`, `Stop`, `Stop-Limit`; `DAY` / `GTC`), live quotes, pre-trade validation previews, working order management (Replace / Cancel), **Robinhood Recurring Buys** management, and an immutable **Order Audit Log**. Built with **Dry-Run Mode enabled by default**, configurable max notional caps, and extended-hours guardrails.
 - **Full Order & Activity History (`/orders`)** — Filterable buy/sell execution history across accounts backed by local incremental activity syncing.
-- **Optional Google Sheets Sync** — Scheduled export of portfolio, signals, orders, and metrics reference sheets to a private Google Sheet.
+- **Hybrid Google Sheets Sync + Gemini LLM Commentary** — Scheduled export to a companion Google Sheet ([sample sheet](https://docs.google.com/spreadsheets/d/14DlrsHpEqXcQvEy3NdHWU7Oxhq5jJk_FxICAcGvCN-c/edit?usp=sharing)) managed partially by the app and partially by **Gemini LLM**:
+  - **App-managed tabs** (`Overview`, `Portfolio`, `Signals`, `Orders`, `Recurring`, and `Signals Guide`) are automatically updated and formatted by the background worker.
+  - **Gemini LLM commentary** lives in **1 preserved sheet** (`AI Review`, storing per-ticker qualitative commentary & review timestamps) and surfaces inline via **1 dedicated column** on the `Signals` tab (`AI Context`, dynamically linked via `XLOOKUP`), preserved across every automated app sync.
 
 ---
 
