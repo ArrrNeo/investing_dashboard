@@ -2,19 +2,23 @@
 from __future__ import annotations
 
 import sys
+import types
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 BACKEND_DIR = str(Path(__file__).resolve().parent.parent)
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 from services.sheets_export_service import (  # noqa: E402
+    AI_REVIEW_HEADERS,
+    AI_REVIEW_TAB,
     TAB_ORDER,
     _normalize_broker,
     _pct_decimal,
     build_all_sheet_tables,
     is_sheets_export_configured,
+    push_dashboard_to_sheets,
 )
 
 
@@ -217,9 +221,11 @@ def test_build_all_sheet_tables_structure_and_formulas():
     # Signals tab
     s_rows = tables["Signals"]
     assert s_rows[5][14] == "52W Pos %"
+    assert s_rows[5][23] == "AI Context"
     assert s_rows[6][2] == "Value Dislocation"
     assert s_rows[6][10] == 0.65
     assert s_rows[6][14] == 0.857
+    assert s_rows[6][23] == '=IFERROR(XLOOKUP(A7, \'AI Review\'!$A:$A, \'AI Review\'!$B:$B, ""), "")'
 
     # Signals Guide tab
     g_rows = tables["Signals Guide"]
@@ -264,8 +270,159 @@ def test_is_sheets_export_configured_false_when_unset():
         assert is_sheets_export_configured() is False
 
 
+class _FakeWorksheetNotFound(Exception):
+    pass
+
+
+class _FakeWorksheet:
+    def __init__(self, title: str, sheet_id: int, rows: int = 100, cols: int = 30):
+        self.title = title
+        self.id = sheet_id
+        self.row_count = rows
+        self.col_count = cols
+        self.clear_calls = 0
+        self.update_calls: list[dict] = []
+
+    def resize(self, rows: int, cols: int) -> None:
+        self.row_count = rows
+        self.col_count = cols
+
+    def clear(self) -> None:
+        self.clear_calls += 1
+
+    def update(self, values, range_name="A1", value_input_option="USER_ENTERED") -> None:
+        self.update_calls.append(
+            {
+                "values": values,
+                "range_name": range_name,
+                "value_input_option": value_input_option,
+            }
+        )
+
+    def get_all_values(self):
+        return []
+
+
+class _FakeSpreadsheet:
+    def __init__(self, initial_tabs: list[str]):
+        self._next_id = 1
+        self._sheets: dict[str, _FakeWorksheet] = {}
+        for t in initial_tabs:
+            self._sheets[t] = _FakeWorksheet(t, self._next_id)
+            self._next_id += 1
+        self.deleted_titles: list[str] = []
+        self.reordered_titles: list[str] = []
+        self.batch_requests: list[dict] = []
+
+    def worksheet(self, title: str) -> _FakeWorksheet:
+        if title not in self._sheets:
+            raise _FakeWorksheetNotFound(title)
+        return self._sheets[title]
+
+    def add_worksheet(self, title: str, rows: int, cols: int) -> _FakeWorksheet:
+        ws = _FakeWorksheet(title, self._next_id, rows=rows, cols=cols)
+        self._next_id += 1
+        self._sheets[title] = ws
+        return ws
+
+    def del_worksheet(self, ws: _FakeWorksheet) -> None:
+        self.deleted_titles.append(ws.title)
+        self._sheets.pop(ws.title, None)
+
+    def worksheets(self) -> list[_FakeWorksheet]:
+        return list(self._sheets.values())
+
+    def reorder_worksheets(self, ws_list: list[_FakeWorksheet]) -> None:
+        self.reordered_titles = [w.title for w in ws_list]
+
+    def fetch_sheet_metadata(self, params=None) -> dict:
+        return {
+            "sheets": [
+                {"properties": {"sheetId": w.id, "title": w.title}}
+                for w in self._sheets.values()
+            ]
+        }
+
+    def batch_update(self, body: dict) -> None:
+        self.batch_requests.extend(body.get("requests") or [])
+
+
+def _run_push_with_fake_sheet(initial_tabs: list[str], snap: dict | None = None) -> _FakeSpreadsheet:
+    sh = _FakeSpreadsheet(initial_tabs)
+    fake_gc = MagicMock()
+    fake_gc.open_by_key.return_value = sh
+
+    fake_gspread = types.ModuleType("gspread")
+    fake_gspread.WorksheetNotFound = _FakeWorksheetNotFound
+    fake_gspread.service_account = MagicMock(return_value=fake_gc)
+
+    with (
+        patch.dict(sys.modules, {"gspread": fake_gspread}),
+        patch("services.sheets_export_service.settings") as mock_settings,
+        patch("services.sheets_export_service.os.path.isfile", return_value=True),
+    ):
+        mock_settings.GOOGLE_SHEETS_DASHBOARD_ID = "sheet-id-123"
+        mock_settings.GOOGLE_CREDS_PATH = "/tmp/fake-creds.json"
+        mock_settings.GOOGLE_SHEETS_ORDERS_LIMIT = 500
+        push_dashboard_to_sheets(snap or _sample_snapshot())
+    return sh
+
+
+def test_signals_col_x_xlookup_increments_per_row():
+    snap = _sample_snapshot()
+    second = dict(snap["signals"][0], ticker="MSFT")
+    snap["signals"] = [snap["signals"][0], second]
+    tables, _ = build_all_sheet_tables(snap)
+    s_rows = tables["Signals"]
+    assert s_rows[5][23] == "AI Context"
+    assert s_rows[6][23] == '=IFERROR(XLOOKUP(A7, \'AI Review\'!$A:$A, \'AI Review\'!$B:$B, ""), "")'
+    assert s_rows[7][23] == '=IFERROR(XLOOKUP(A8, \'AI Review\'!$A:$A, \'AI Review\'!$B:$B, ""), "")'
+
+
+def test_push_creates_ai_review_once_when_missing():
+    sh = _run_push_with_fake_sheet(initial_tabs=list(TAB_ORDER))
+
+    ai_ws = sh.worksheet(AI_REVIEW_TAB)
+    assert ai_ws.clear_calls == 0
+    assert len(ai_ws.update_calls) == 1
+    assert ai_ws.update_calls[0]["values"] == [AI_REVIEW_HEADERS]
+    assert ai_ws.update_calls[0]["range_name"] == "A1"
+    assert sh.reordered_titles == TAB_ORDER + [AI_REVIEW_TAB]
+
+    # Signals tab uses USER_ENTERED so Col X XLOOKUP formula evaluates in Sheets
+    sig_ws = sh.worksheet("Signals")
+    assert sig_ws.update_calls[0]["value_input_option"] == "USER_ENTERED"
+    assert sig_ws.update_calls[0]["values"][5][23] == "AI Context"
+    assert sig_ws.update_calls[0]["values"][6][23] == '=IFERROR(XLOOKUP(A7, \'AI Review\'!$A:$A, \'AI Review\'!$B:$B, ""), "")'
+
+
+def test_push_preserves_existing_ai_review_tab():
+    sh = _run_push_with_fake_sheet(initial_tabs=list(TAB_ORDER) + [AI_REVIEW_TAB, "My Custom Notes"])
+
+    ai_ws = sh.worksheet(AI_REVIEW_TAB)
+    assert ai_ws.clear_calls == 0
+    assert ai_ws.update_calls == []
+    assert AI_REVIEW_TAB not in sh.deleted_titles
+    assert sh.reordered_titles == TAB_ORDER + [AI_REVIEW_TAB, "My Custom Notes"]
+
+    # Ensure zero batch_update formatting requests target the preserved AI Review tab
+    def _mentions_sheet_id(obj, target_id: int) -> bool:
+        if isinstance(obj, dict):
+            if obj.get("sheetId") == target_id:
+                return True
+            return any(_mentions_sheet_id(v, target_id) for v in obj.values())
+        if isinstance(obj, list):
+            return any(_mentions_sheet_id(v, target_id) for v in obj)
+        return False
+
+    assert not _mentions_sheet_id(sh.batch_requests, ai_ws.id)
+
+
 if __name__ == "__main__":
     test_build_all_sheet_tables_structure_and_formulas()
     test_helpers()
     test_is_sheets_export_configured_false_when_unset()
+    test_signals_col_x_xlookup_increments_per_row()
+    test_push_creates_ai_review_once_when_missing()
+    test_push_preserves_existing_ai_review_tab()
     print("ALL UNIT TESTS PASSED")

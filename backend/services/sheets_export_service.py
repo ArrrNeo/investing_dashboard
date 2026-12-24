@@ -43,6 +43,8 @@ from services.trading_service import _infer_broker_from_name
 log = logging.getLogger("sheets_export")
 
 TAB_ORDER = ["Overview", "Portfolio", "Signals", "Orders", "Recurring", "Signals Guide"]
+AI_REVIEW_TAB = "AI Review"
+AI_REVIEW_HEADERS = ["Ticker", "AI Context", "Last Reviewed"]
 
 _SIGNAL_LABELS = {
     "dislocation": "Value Dislocation",
@@ -673,10 +675,11 @@ def build_signals_table(snap: dict[str, Any]) -> tuple[list[list[Any]], int]:
             "Accounts",
             "Group",
             "Key Drivers",
+            "AI Context",
         ],
     ]
 
-    for it in items:
+    for idx, it in enumerate(items, start=7):
         rows.append(
             [
                 it["ticker"],
@@ -702,6 +705,7 @@ def build_signals_table(snap: dict[str, Any]) -> tuple[list[list[Any]], int]:
                 it["accounts"],
                 it["group"],
                 it["reasons"],
+                f'=IFERROR(XLOOKUP(A{idx}, \'AI Review\'!$A:$A, \'AI Review\'!$B:$B, ""), "")',
             ]
         )
 
@@ -1447,6 +1451,7 @@ def _build_formatting_requests(
     tables: dict[str, list[list[Any]]],
     meta: dict[str, Any],
     existing_meta: dict[str, Any],
+    ai_review_created_ws: Any | None = None,
 ) -> list[dict[str, Any]]:
     reqs: list[dict[str, Any]] = []
 
@@ -1656,7 +1661,7 @@ def _build_formatting_requests(
     # --- Signals Tab ---
     s_sid = ws_map["Signals"].id
     s_end = meta["s_end"]
-    _style_tabular("Signals", 23, s_end, freeze_cols=1)
+    _style_tabular("Signals", 24, s_end, freeze_cols=1)
     reqs.extend(
         [
             _fmt_num(s_sid, 2, 3, 0, 5, "NUMBER", INT_FMT),
@@ -1697,6 +1702,8 @@ def _build_formatting_requests(
             _col_width(s_sid, 20, 21, 190),
             _col_width(s_sid, 21, 22, 130),
             _col_width(s_sid, 22, 23, 320),
+            _col_width(s_sid, 23, 24, 340),
+            _style_range(s_sid, 6, s_end, 23, 24, wrap="WRAP"),
         ]
     )
 
@@ -1872,11 +1879,34 @@ def _build_formatting_requests(
             elif sec_name == "verification":
                 reqs.append(_style_range(g_sid, data_r0, data_r1, 3, 4, bold=True))
 
+    # --- AI Review Tab (formatted ONLY when newly created; never touched once it exists) ---
+    if ai_review_created_ws is not None:
+        ai_sid = ai_review_created_ws.id
+        reqs.extend(
+            [
+                _style_range(ai_sid, 0, 1, 0, 3, bg=C_HDR_BG, fg=C_WHITE, bold=True, font_size=10),
+                _row_height(ai_sid, 0, 1, 28),
+                _style_range(ai_sid, 1, 100, 1, 2, wrap="WRAP"),
+                {
+                    "updateSheetProperties": {
+                        "properties": {
+                            "sheetId": ai_sid,
+                            "gridProperties": {"frozenRowCount": 1, "frozenColumnCount": 1},
+                        },
+                        "fields": "gridProperties.frozenRowCount,gridProperties.frozenColumnCount",
+                    }
+                },
+                _col_width(ai_sid, 0, 1, 110),
+                _col_width(ai_sid, 1, 2, 460),
+                _col_width(ai_sid, 2, 3, 160),
+            ]
+        )
+
     return reqs
 
 
 def push_dashboard_to_sheets(snap: dict[str, Any]) -> dict[str, int]:
-    """Write all 5 tabs and apply idempotent formatting/filters/slicers to Google Sheets."""
+    """Write all managed tabs, preserve external 'AI Review' tab, and apply idempotent formatting."""
     import gspread
 
     spreadsheet_id = (settings.GOOGLE_SHEETS_DASHBOARD_ID or "").strip()
@@ -1907,6 +1937,15 @@ def push_dashboard_to_sheets(snap: dict[str, Any]) -> dict[str, int]:
         ws_map[tab] = ws
         ordered_ws.append(ws)
 
+    # Preserve externally populated 'AI Review' tab if it already exists; create once with headers if missing.
+    ai_review_created_ws = None
+    try:
+        ai_review_ws = sh.worksheet(AI_REVIEW_TAB)
+    except gspread.WorksheetNotFound:
+        ai_review_ws = sh.add_worksheet(title=AI_REVIEW_TAB, rows=100, cols=6)
+        ai_review_ws.update(values=[AI_REVIEW_HEADERS], range_name="A1", value_input_option="RAW")
+        ai_review_created_ws = ai_review_ws
+
     # Remove empty default Sheet1 if still present
     try:
         sheet1 = sh.worksheet("Sheet1")
@@ -1916,15 +1955,22 @@ def push_dashboard_to_sheets(snap: dict[str, Any]) -> dict[str, int]:
     except gspread.WorksheetNotFound:
         pass
 
-    # Keep tabs in clean order (Overview first)
-    remaining = [w for w in sh.worksheets() if w.title not in TAB_ORDER]
-    sh.reorder_worksheets(ordered_ws + remaining)
+    # Keep tabs in clean order (Overview first, AI Review right after Signals Guide)
+    managed_and_ai = set(TAB_ORDER) | {AI_REVIEW_TAB}
+    remaining = [w for w in sh.worksheets() if w.title not in managed_and_ai]
+    sh.reorder_worksheets(ordered_ws + [ai_review_ws] + remaining)
 
     # Fetch metadata once to cleanly replace conditional format rules & update slicers idempotently
     existing_meta = sh.fetch_sheet_metadata(
         params={"fields": "sheets(properties(sheetId,title),conditionalFormats,slicers,basicFilter)"}
     )
-    reqs = _build_formatting_requests(ws_map, tables, meta, existing_meta)
+    reqs = _build_formatting_requests(
+        ws_map,
+        tables,
+        meta,
+        existing_meta,
+        ai_review_created_ws=ai_review_created_ws,
+    )
     if reqs:
         sh.batch_update({"requests": reqs})
 
