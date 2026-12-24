@@ -320,6 +320,9 @@ def build_dashboard_snapshot(db: Session, user: AppUser) -> dict[str, Any]:
                 "ps_median": item.ps_median,
                 "revenue_growth_pct": item.revenue_growth_pct,
                 "ni_growth_pct": item.ni_growth_pct,
+                "forward_pe": item.forward_pe,
+                "forward_rev_growth": item.forward_rev_growth,
+                "eps_rev_30d": item.eps_rev_30d,
                 "price": item.price,
                 "drawdown_pct": item.drawdown_pct,
                 "range_52w_pct": item.range_52w_pct,
@@ -664,6 +667,9 @@ def build_signals_table(snap: dict[str, Any]) -> tuple[list[list[Any]], int]:
             "P/S Med (2Y)",
             "Rev YoY %",
             "NI YoY %",
+            "Fwd P/E",
+            "Fwd Rev %",
+            "EPS Rev (30d)",
             "Price",
             "52W DD %",
             "52W Pos %",
@@ -694,6 +700,9 @@ def build_signals_table(snap: dict[str, Any]) -> tuple[list[list[Any]], int]:
                 _num(it["ps_median"], 2),
                 _pct_decimal(it["revenue_growth_pct"]),
                 _pct_decimal(it["ni_growth_pct"]),
+                _num(it.get("forward_pe"), 1),
+                _pct_decimal(it.get("forward_rev_growth")),
+                it.get("eps_rev_30d") if it.get("eps_rev_30d") is not None else "",
                 _num(it["price"], 2),
                 _pct_decimal(it["drawdown_pct"]),
                 _pct_decimal(it.get("range_52w_pct")),
@@ -1088,21 +1097,21 @@ def build_signals_guide_table(
             ],
             [
                 "52W Drawdown",
-                "52W DD % (Col N)",
+                "52W DD % (Col Q)",
                 "<= -30.0%  |  <= -20.0%  |  <= -12.0%",
                 "+20  |  +15  |  +8",
                 "Highest matching tier only. Formula: (Price - 52W High) / 52W High * 100.",
             ],
             [
                 "RSI (14-day)",
-                "RSI (14) (Col P)",
+                "RSI (14) (Col S)",
                 "<= 35.0 (oversold)  |  <= 45.0 (cool)",
                 "+18  |  +9",
                 "14-day Wilder RSI on daily closes. Missing/blank RSI adds 0 points.",
             ],
             [
                 "Discount Anchor",
-                "vs Recent Buy % (Col Q) / Unrealized P&L % (Col T)",
+                "vs Recent Buy % (Col T) / Unrealized P&L % (Col W)",
                 "<= -10.0% vs last 5 buys  |  ELSE (avg_cost > 0 & P&L <= -10.0%)*",
                 "+7  |  +5",
                 "Mutually exclusive if/elif (max +7). *Cost-basis fallback (+5) is a silent tier.",
@@ -1127,28 +1136,28 @@ def build_signals_guide_table(
             ],
             [
                 "RSI (14-day)",
-                "RSI (14) (Col P)",
+                "RSI (14) (Col S)",
                 ">= 75.0 (overbought)  |  >= 65.0 (stretched)",
                 "+24  |  +14",
                 "14-day Wilder RSI on daily closes.",
             ],
             [
                 "52W Range Position",
-                "52W Pos % (Col O)",
+                "52W Pos % (Col R)",
                 ">= 92.0%  |  >= 85.0% of 52W range",
                 "+18  |  +10",
                 "Formula: clamp(0, 100, (Price - 52W Low) / (52W High - 52W Low) * 100). Distinct from 52W DD %.",
             ],
             [
                 "Portfolio Weight",
-                "Weight % (Col R)",
+                "Weight % (Col U)",
                 ">= 12.0%  |  >= 8.0% of total portfolio",
                 "+16  |  +10",
                 "Consolidated Market Value / Total Portfolio Value (including Cash, Options, Crypto).",
             ],
             [
                 "Unrealized Gain",
-                "Unrealized P&L % (Col T)",
+                "Unrealized P&L % (Col W)",
                 ">= +100.0%  |  >= +50.0%*",
                 "+10  |  +5",
                 "Highest matching tier only. *>= +50.0% (+5) is a silent tier.",
@@ -1204,7 +1213,14 @@ def build_signals_guide_table(
                 "52W DD = (Price - 52W High) / 52W High * 100; 52W Pos = clamp(0, 100, (Price - 52W Low) / (52W High - 52W Low) * 100)",
                 "ticker_market_data (yfinance 52-week high/low and live market price)",
                 "52W DD is used by Dislocation, Buy Score, and Anti-chase guard; 52W Pos is used by Trim Score.",
-                "Check Col N (52W DD %) for Buy/Dislocation and Col O (52W Pos %) for Trim.",
+                "Check Col Q (52W DD %) for Buy/Dislocation and Col R (52W Pos %) for Trim.",
+            ],
+            [
+                "Forward Consensus (Display-Only)",
+                "Fwd P/E = Price / (+1y EPS avg); Fwd Rev % = +1y revenue estimate growth; EPS Rev (30d) = upLast30days - downLast30days (0y or +1y)",
+                "yfinance daily job (17:15 ET, 24h cache) for held non-ETF equities; daily Fwd P/E also snapshotted to valuation_history",
+                "Fwd P/E is left blank when +1y EPS <= 0 or quote currency != reporting/estimate currency (prevents FX errors on ADRs). Display-only — does NOT affect Buy/Trim scores.",
+                "Shown in Col M (Fwd P/E), Col N (Fwd Rev %), Col O (EPS Rev 30d). AI Context (Col AA) pulls from preserved 'AI Review' tab via XLOOKUP.",
             ],
             [
                 "vs Recent Buy %",
@@ -1243,7 +1259,7 @@ def build_signals_guide_table(
                 "Sum Trim Score (7 rows in Section 3), cap at 100",
                 "Val %ile 18 (0) + RSI 34 (0) + 52W Pos 40% (0) + Weight 4% (0) + P&L +12% (0) + Rev +28% (0) + NI +22% (0)",
                 "Trim Score = 0",
-                "Check Col O (52W Pos %), Col R (Weight %), and Col T (Unrealized P&L %).",
+                "Check Col R (52W Pos %), Col U (Weight %), and Col W (Unrealized P&L %).",
             ],
             [
                 "Step 3",
@@ -1661,7 +1677,7 @@ def _build_formatting_requests(
     # --- Signals Tab ---
     s_sid = ws_map["Signals"].id
     s_end = meta["s_end"]
-    _style_tabular("Signals", 24, s_end, freeze_cols=1)
+    _style_tabular("Signals", 27, s_end, freeze_cols=1)
     reqs.extend(
         [
             _fmt_num(s_sid, 2, 3, 0, 5, "NUMBER", INT_FMT),
@@ -1671,14 +1687,17 @@ def _build_formatting_requests(
             _fmt_num(s_sid, 6, s_end, 6, 8, "NUMBER", DEC1),          # P/E, P/E Med
             _fmt_num(s_sid, 6, s_end, 8, 10, "NUMBER", DEC2),         # P/S, P/S Med
             _fmt_num(s_sid, 6, s_end, 10, 12, "PERCENT", PCT_SIGNED), # Rev/NI YoY %
-            _fmt_num(s_sid, 6, s_end, 12, 13, "CURRENCY", USD),       # Price
-            _fmt_num(s_sid, 6, s_end, 13, 14, "PERCENT", PCT_SIGNED), # 52W DD %
-            _fmt_num(s_sid, 6, s_end, 14, 15, "PERCENT", PCT_PLAIN),  # 52W Pos %
-            _fmt_num(s_sid, 6, s_end, 15, 16, "NUMBER", DEC1),        # RSI
-            _fmt_num(s_sid, 6, s_end, 16, 17, "PERCENT", PCT_SIGNED), # vs Recent Buy %
-            _fmt_num(s_sid, 6, s_end, 17, 18, "PERCENT", PCT_PLAIN),  # Weight %
-            _fmt_num(s_sid, 6, s_end, 18, 19, "CURRENCY", USD),       # Market Value
-            _fmt_num(s_sid, 6, s_end, 19, 20, "PERCENT", PCT_SIGNED), # Unrealized P&L %
+            _fmt_num(s_sid, 6, s_end, 12, 13, "NUMBER", DEC1),        # Fwd P/E
+            _fmt_num(s_sid, 6, s_end, 13, 14, "PERCENT", PCT_SIGNED), # Fwd Rev %
+            _fmt_num(s_sid, 6, s_end, 14, 15, "NUMBER", "+#,##0;-#,##0;0"),  # EPS Rev (30d)
+            _fmt_num(s_sid, 6, s_end, 15, 16, "CURRENCY", USD),       # Price
+            _fmt_num(s_sid, 6, s_end, 16, 17, "PERCENT", PCT_SIGNED), # 52W DD %
+            _fmt_num(s_sid, 6, s_end, 17, 18, "PERCENT", PCT_PLAIN),  # 52W Pos %
+            _fmt_num(s_sid, 6, s_end, 18, 19, "NUMBER", DEC1),        # RSI
+            _fmt_num(s_sid, 6, s_end, 19, 20, "PERCENT", PCT_SIGNED), # vs Recent Buy %
+            _fmt_num(s_sid, 6, s_end, 20, 21, "PERCENT", PCT_PLAIN),  # Weight %
+            _fmt_num(s_sid, 6, s_end, 21, 22, "CURRENCY", USD),       # Market Value
+            _fmt_num(s_sid, 6, s_end, 22, 23, "PERCENT", PCT_SIGNED), # Unrealized P&L %
             _style_range(s_sid, 6, s_end, 0, 1, bold=True),
             # Signal badge colors (Col C)
             _cf_rule(s_sid, 6, s_end, 2, 3, "TEXT_EQ", ["Value Dislocation"], bg=C_TEAL_BG, fg=C_TEAL_FG, bold=True),
@@ -1688,22 +1707,25 @@ def _build_formatting_requests(
             # Valuation %ile cheap (<=25 green) / rich (>=75 red)
             _cf_rule(s_sid, 6, s_end, 5, 6, "NUMBER_LESS_THAN_EQ", ["25"], bg=C_GREEN_BG, fg=C_GREEN_FG, bold=True),
             _cf_rule(s_sid, 6, s_end, 5, 6, "NUMBER_GREATER_THAN_EQ", ["75"], bg=C_RED_BG, fg=C_RED_FG, bold=True),
-            # RSI oversold / overbought
-            _cf_rule(s_sid, 6, s_end, 15, 16, "NUMBER_LESS_THAN_EQ", ["35"], bg=C_GREEN_BG, fg=C_GREEN_FG, bold=True),
-            _cf_rule(s_sid, 6, s_end, 15, 16, "NUMBER_GREATER_THAN_EQ", ["70"], bg=C_RED_BG, fg=C_RED_FG, bold=True),
-            # P&L % green/red
-            _cf_rule(s_sid, 6, s_end, 19, 20, "NUMBER_GREATER", ["0"], fg=C_GREEN_FG),
-            _cf_rule(s_sid, 6, s_end, 19, 20, "NUMBER_LESS", ["0"], fg=C_RED_FG),
+            # EPS Rev (30d) net upgrades green / downgrades red (Col O)
+            _cf_rule(s_sid, 6, s_end, 14, 15, "NUMBER_GREATER", ["0"], fg=C_GREEN_FG, bold=True),
+            _cf_rule(s_sid, 6, s_end, 14, 15, "NUMBER_LESS", ["0"], fg=C_RED_FG, bold=True),
+            # RSI oversold / overbought (Col S)
+            _cf_rule(s_sid, 6, s_end, 18, 19, "NUMBER_LESS_THAN_EQ", ["35"], bg=C_GREEN_BG, fg=C_GREEN_FG, bold=True),
+            _cf_rule(s_sid, 6, s_end, 18, 19, "NUMBER_GREATER_THAN_EQ", ["70"], bg=C_RED_BG, fg=C_RED_FG, bold=True),
+            # P&L % green/red (Col W)
+            _cf_rule(s_sid, 6, s_end, 22, 23, "NUMBER_GREATER", ["0"], fg=C_GREEN_FG),
+            _cf_rule(s_sid, 6, s_end, 22, 23, "NUMBER_LESS", ["0"], fg=C_RED_FG),
             # Column widths
             _col_width(s_sid, 0, 1, 85),
             _col_width(s_sid, 1, 2, 200),
             _col_width(s_sid, 2, 3, 140),
-            _col_width(s_sid, 3, 20, 92),
-            _col_width(s_sid, 20, 21, 190),
-            _col_width(s_sid, 21, 22, 130),
-            _col_width(s_sid, 22, 23, 320),
-            _col_width(s_sid, 23, 24, 340),
-            _style_range(s_sid, 6, s_end, 23, 24, wrap="WRAP"),
+            _col_width(s_sid, 3, 23, 94),
+            _col_width(s_sid, 23, 24, 190),
+            _col_width(s_sid, 24, 25, 130),
+            _col_width(s_sid, 25, 26, 320),
+            _col_width(s_sid, 26, 27, 340),
+            _style_range(s_sid, 6, s_end, 26, 27, wrap="WRAP"),
         ]
     )
 

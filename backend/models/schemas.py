@@ -456,6 +456,11 @@ class OpportunityItem(BaseModel):
     ni_growth_pct: Optional[float] = None        # TTM Net Income YoY %
     financials_improving: bool = False
 
+    # Forward consensus (display-only, from yfinance)
+    forward_pe: Optional[float] = None
+    forward_rev_growth: Optional[float] = None   # +1y consensus revenue growth %
+    eps_rev_30d: Optional[int] = None            # net 30d EPS revisions (up - down)
+
     # Trade anchor
     avg_recent_buy: Optional[float] = None
     vs_recent_buy_pct: Optional[float] = None

@@ -67,8 +67,8 @@ class PolygonService:
     # ------------------------------------------------------------------ #
 
     def get_aggs(self, ticker: str, days: int = 400) -> list[dict] | None:
-        """Fetch adjusted daily OHLCV bars. Cached 4h on disk, ~4h in memory."""
-        key = f"aggs_{ticker}"
+        """Fetch adjusted daily OHLCV bars. Cached 24h on disk and in memory (keyed by ticker + days)."""
+        key = f"aggs_{ticker}_{days}"
         hit = self._mem_get(key)
         if hit is not None:
             return hit
@@ -177,10 +177,11 @@ class PolygonService:
             print(f"[polygon] prev_close fetch failed {ticker}: {e}")
         return None
 
-    def is_cached(self, ticker: str) -> bool:
-        """True if both aggs and details are cached (memory or disk)."""
+    def is_cached(self, ticker: str, days: int = 400) -> bool:
+        """True if both aggs (for `days`) and details are cached (memory or disk)."""
+        aggs_key = f"aggs_{ticker}_{days}"
         return (
-            (self._mem_get(f"aggs_{ticker}") is not None or self._cache.get(f"aggs_{ticker}", _AGG_TTL) is not None)
+            (self._mem_get(aggs_key) is not None or self._cache.get(aggs_key, _AGG_TTL) is not None)
             and (self._mem_get(f"details_{ticker}") is not None or self._cache.get(f"details_{ticker}", _DETAIL_TTL) is not None)
         )
 

@@ -190,18 +190,21 @@ class TickerDetails(Base):
 
 
 class TickerFundamentals(Base):
-    """SimFin/FMP fundamentals — shared across all users, refreshed daily."""
+    """SimFin/FMP/yfinance fundamentals + forward consensus — shared across all users, refreshed daily."""
     __tablename__ = "ticker_fundamentals"
 
     ticker: Mapped[str] = mapped_column(String, primary_key=True)
     pe_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
     ps_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
     revenue_growth: Mapped[float | None] = mapped_column(Float, nullable=True)
+    forward_pe: Mapped[float | None] = mapped_column(Float, nullable=True)
+    forward_rev_growth: Mapped[float | None] = mapped_column(Float, nullable=True)
+    eps_rev_30d: Mapped[int | None] = mapped_column(Integer, nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class ValuationHistory(Base):
-    """Daily P/E and P/S reconstructed from quarterly financials + Polygon prices."""
+    """Daily P/E, P/S, and forward P/E time series."""
     __tablename__ = "valuation_history"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
@@ -210,6 +213,7 @@ class ValuationHistory(Base):
     price: Mapped[float | None] = mapped_column(Float, nullable=True)
     pe: Mapped[float | None] = mapped_column(Float, nullable=True)
     ps: Mapped[float | None] = mapped_column(Float, nullable=True)
+    forward_pe: Mapped[float | None] = mapped_column(Float, nullable=True)
     ttm_revenue: Mapped[float | None] = mapped_column(Float, nullable=True)
     ttm_ni: Mapped[float | None] = mapped_column(Float, nullable=True)
 

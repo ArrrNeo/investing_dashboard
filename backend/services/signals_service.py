@@ -239,6 +239,19 @@ def compute_signals(
             or (ttm_ni_growth is not None and ttm_ni_growth >= 10.0)
         )
 
+        # Forward consensus (display-only, populated daily by worker from yfinance)
+        forward_pe = (
+            round(float(fund.forward_pe), 2)
+            if (fund and fund.forward_pe is not None and 0 < fund.forward_pe < 5000)
+            else None
+        )
+        forward_rev_growth = (
+            round(float(fund.forward_rev_growth), 1)
+            if (fund and fund.forward_rev_growth is not None)
+            else None
+        )
+        eps_rev_30d = int(fund.eps_rev_30d) if (fund and fund.eps_rev_30d is not None) else None
+
         # Recent buy anchor
         buy_side = (trade_stats.get(t) or {}).get("buys")
         avg_recent_buy = round(float(buy_side["avg_price"]), 2) if (buy_side and buy_side.get("avg_price")) else None
@@ -417,6 +430,9 @@ def compute_signals(
                 revenue_growth_pct=rev_growth,
                 ni_growth_pct=ttm_ni_growth,
                 financials_improving=financials_improving,
+                forward_pe=forward_pe,
+                forward_rev_growth=forward_rev_growth,
+                eps_rev_30d=eps_rev_30d,
                 avg_recent_buy=avg_recent_buy,
                 vs_recent_buy_pct=vs_recent_buy_pct,
                 signal=signal,

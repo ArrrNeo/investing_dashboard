@@ -95,6 +95,15 @@ def _held_tickers(db) -> set[str]:
     return {r[0] for r in rows}
 
 
+def _held_equity_tickers(db) -> set[str]:
+    """Held non-ETF equity tickers (excludes cash, option, crypto, and any ticker tagged etf)."""
+    rows = db.query(PositionCache.ticker, PositionCache.asset_type).filter(
+        PositionCache.asset_type.notin_(["cash", "option", "crypto"])
+    ).distinct().all()
+    etf_tickers = {t for t, at in rows if (at or "").lower() == "etf"}
+    return {t for t, _ in rows if t not in etf_tickers and not t.startswith("$")}
+
+
 def _parse_position_row(raw: dict, account_id: str, account_name: str) -> dict | None:
     """Convert SnapTrade raw position → dict for PositionCache. Returns None to skip."""
     instrument = raw.get("instrument") or {}
@@ -553,6 +562,92 @@ def _refresh_fundamentals(ticker: str, db):
 
 
 # ---------------------------------------------------------------------------
+# Job: Forward Consensus (yfinance → forward_pe, forward_rev_growth, eps_rev_30d)
+# ---------------------------------------------------------------------------
+
+def _trading_today_et() -> str:
+    return datetime.now(timezone.utc).astimezone(
+        __import__("zoneinfo").ZoneInfo("America/New_York")
+    ).strftime("%Y-%m-%d")
+
+
+def job_forward_consensus(polite_delay: float = 0.5):
+    """Fetch daily forward consensus for held non-ETF equities via yfinance (24h disk cache)
+    and snapshot today's forward_pe into valuation_history independently of SimFin."""
+    log.info("forward_consensus: starting")
+    db = SessionLocal()
+    try:
+        tickers = sorted(_held_equity_tickers(db))
+        log.info(f"forward_consensus: {len(tickers)} non-ETF equities")
+        today_str = _trading_today_et()
+        for ticker in tickers:
+            was_cached = yfinance_svc.is_forward_cached(ticker)
+            try:
+                _refresh_forward_consensus(ticker, db, snapshot_date=today_str)
+            except Exception as e:
+                log.error(f"forward_consensus: {ticker} failed: {e}")
+            if not was_cached and polite_delay > 0:
+                time.sleep(polite_delay)
+    finally:
+        db.close()
+    log.info("forward_consensus: done")
+
+
+def _refresh_forward_consensus(ticker: str, db, snapshot_date: str | None = None):
+    md = db.get(TickerMarketData, ticker)
+    price = float(md.market_price) if (md and md.market_price and md.market_price > 0) else None
+    if price is None:
+        pos = db.query(PositionCache).filter(PositionCache.ticker == ticker).first()
+        if pos and pos.price and pos.price > 0:
+            price = float(pos.price)
+
+    data = yfinance_svc.get_forward_consensus(ticker, market_price=price)
+    fwd_pe = data.get("forward_pe")
+    fwd_rev = data.get("forward_rev_growth")
+    eps_rev = data.get("eps_rev_30d")
+
+    existing = db.get(TickerFundamentals, ticker)
+    if existing:
+        existing.forward_pe = fwd_pe
+        existing.forward_rev_growth = fwd_rev
+        existing.eps_rev_30d = eps_rev
+        existing.fetched_at = _now()
+    else:
+        db.add(TickerFundamentals(
+            ticker=ticker,
+            forward_pe=fwd_pe,
+            forward_rev_growth=fwd_rev,
+            eps_rev_30d=eps_rev,
+            fetched_at=_now(),
+        ))
+
+    # Upsert today's forward_pe into valuation_history independently of SimFin so
+    # equities missing SimFin data (e.g. ASML, IOT, NBIS, NIO, RBRK, TSEM) still build history.
+    if fwd_pe is not None:
+        snap_date = snapshot_date or _trading_today_et()
+        vh_existing = db.query(ValuationHistory).filter(
+            ValuationHistory.ticker == ticker,
+            ValuationHistory.date == snap_date,
+        ).first()
+        if vh_existing:
+            vh_existing.forward_pe = fwd_pe
+            if vh_existing.price is None and price is not None:
+                vh_existing.price = price
+        else:
+            db.add(ValuationHistory(
+                ticker=ticker,
+                date=snap_date,
+                price=price,
+                forward_pe=fwd_pe,
+            ))
+
+    db.commit()
+    log.info(
+        f"forward_consensus: {ticker} fwd_pe={fwd_pe} fwd_rev={fwd_rev} eps_rev_30d={eps_rev}"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Job: Valuation history (P/E and P/S time series)
 # ---------------------------------------------------------------------------
 
@@ -641,6 +736,7 @@ def _refresh_valuation_history(ticker: str, db):
             existing.ps          = ps
             existing.ttm_revenue = q.get("ttm_revenue")
             existing.ttm_ni      = q.get("ttm_ni")
+            # Intentionally preserve existing.forward_pe (owned by job_forward_consensus)
         else:
             db.add(ValuationHistory(
                 ticker=ticker, date=bar_date, price=price,
@@ -850,6 +946,7 @@ def main():
     job_quotes()
     job_market_data()
     job_fundamentals()
+    job_forward_consensus()
     job_activities()
     job_valuation_history()
     job_sheets_export(force=True)
@@ -892,6 +989,15 @@ def main():
         job_fundamentals,
         trigger=CronTrigger(hour=17, minute=0, timezone="America/New_York"),
         id="fundamentals",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    # Forward consensus (yfinance): daily 17:15 ET (between fundamentals and valuation_history)
+    scheduler.add_job(
+        job_forward_consensus,
+        trigger=CronTrigger(hour=17, minute=15, timezone="America/New_York"),
+        id="forward_consensus",
         max_instances=1,
         coalesce=True,
     )
