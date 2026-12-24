@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { IS_DEMO, DEMO_READONLY_TOOLTIP } from "@/lib/demo";
 import type { Account, EquityOrderRequest, OrderPreview, Quote } from "@/lib/types";
 import { BrokerBadge } from "./BrokerBadge";
 
@@ -195,6 +196,12 @@ export function TradeModal({ open, onClose, accounts, preset }: Props) {
         </div>
 
         <div className="max-h-[82vh] overflow-y-auto p-5 space-y-4">
+          {IS_DEMO && (
+            <div className="rounded-lg border border-indigo-800/70 bg-indigo-950/40 px-3 py-2 text-xs text-indigo-200">
+              Read-only demo showcase — live mock quotes and guardrail order previews work, while final order submission is disabled.
+            </div>
+          )}
+
           {successMsg && (
             <div className="rounded-lg border border-emerald-800 bg-emerald-950/60 p-3 text-sm text-emerald-300 space-y-2">
               <div className="font-medium">Order Submitted</div>
@@ -307,18 +314,21 @@ export function TradeModal({ open, onClose, accounts, preset }: Props) {
                 </button>
                 <button
                   onClick={() => placeMutation.mutate()}
-                  disabled={!preview.valid || placeMutation.isPending}
-                  className={`rounded-lg px-5 py-2 text-sm font-semibold text-white disabled:opacity-40 ${
+                  disabled={IS_DEMO || !preview.valid || placeMutation.isPending}
+                  title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                  className={`rounded-lg px-5 py-2 text-sm font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed ${
                     preview.side === "BUY"
                       ? "bg-emerald-600 hover:bg-emerald-500"
                       : "bg-red-600 hover:bg-red-500"
                   }`}
                 >
-                  {placeMutation.isPending
-                    ? "Submitting…"
-                    : preview.dry_run
-                      ? `Confirm Dry-Run ${preview.side}`
-                      : `Confirm Live ${preview.side}`}
+                  {IS_DEMO
+                    ? "Submit Disabled (Read-Only Demo)"
+                    : placeMutation.isPending
+                      ? "Submitting…"
+                      : preview.dry_run
+                        ? `Confirm Dry-Run ${preview.side}`
+                        : `Confirm Live ${preview.side}`}
                 </button>
               </div>
             </div>

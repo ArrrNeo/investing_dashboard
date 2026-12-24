@@ -4,6 +4,7 @@ import { useState, useRef } from "react";
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { IS_DEMO } from "@/lib/demo";
 import type { Position, Group, TickerTradeStats } from "@/lib/types";
 import { useHideAmounts, HIDDEN } from "@/lib/hideAmounts";
 import { BrokerBadge } from "./BrokerBadge";
@@ -133,6 +134,12 @@ function NoteCell({ pos, onSaved }: { pos: Position; onSaved: () => void }) {
     onSuccess: onSaved,
   });
 
+  if (IS_DEMO) {
+    return pos.note
+      ? <span className="text-xs text-gray-300 line-clamp-1" title={pos.note}>{pos.note}</span>
+      : <span className="text-xs text-gray-600">—</span>;
+  }
+
   if (!editing) {
     return (
       <button
@@ -201,6 +208,16 @@ function GroupCell({ pos, groups, onChanged }: { pos: Position; groups: Group[];
   });
 
   const allGroups = groups;
+
+  if (IS_DEMO) {
+    return pos.group_name ? (
+      <span className="text-xs font-medium" style={{ color: pos.group_color ?? undefined }}>
+        {pos.group_name}
+      </span>
+    ) : (
+      <span className="text-xs text-gray-600">—</span>
+    );
+  }
 
   return (
     <select

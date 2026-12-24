@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { IS_DEMO, DEMO_READONLY_TOOLTIP } from "@/lib/demo";
 import type { Account, RecurringSchedule } from "@/lib/types";
 import { BrokerBadge } from "./BrokerBadge";
 import { useHideAmounts, HIDDEN } from "@/lib/hideAmounts";
@@ -206,8 +207,9 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
           ))}
           <button
             onClick={openCreate}
-            disabled={rhAccounts.length === 0}
-            className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-40"
+            disabled={IS_DEMO || rhAccounts.length === 0}
+            title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+            className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             + New Recurring Buy
           </button>
@@ -314,8 +316,9 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
                               symbol: s.ticker,
                             })
                           }
-                          disabled={updateMutation.isPending}
-                          className={`rounded border px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${
+                          disabled={IS_DEMO || updateMutation.isPending}
+                          title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                          className={`rounded border px-2.5 py-1 text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
                             isActive
                               ? "border-amber-700/70 bg-amber-950/40 text-amber-300 hover:bg-amber-900/50"
                               : "border-emerald-700/70 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50"
@@ -325,7 +328,9 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
                         </button>
                         <button
                           onClick={() => openEdit(s)}
-                          className="rounded border border-indigo-700/70 bg-indigo-950/40 px-2.5 py-1 text-xs font-medium text-indigo-300 hover:bg-indigo-900/50"
+                          disabled={IS_DEMO}
+                          title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                          className="rounded border border-indigo-700/70 bg-indigo-950/40 px-2.5 py-1 text-xs font-medium text-indigo-300 hover:bg-indigo-900/50 disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                           Edit
                         </button>
@@ -339,8 +344,9 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
                               deleteMutation.mutate(s);
                             }
                           }}
-                          disabled={deleteMutation.isPending}
-                          className="rounded border border-red-800/70 bg-red-950/40 px-2.5 py-1 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:opacity-50"
+                          disabled={IS_DEMO || deleteMutation.isPending}
+                          title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                          className="rounded border border-red-800/70 bg-red-950/40 px-2.5 py-1 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                           Delete
                         </button>

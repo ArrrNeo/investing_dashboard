@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { Nav } from "@/components/Nav";
 import { api } from "@/lib/api";
+import { isAuthenticated } from "@/lib/demo";
 import type { Order, Account } from "@/lib/types";
 
 function usd(n: number | null | undefined) {
@@ -45,7 +46,7 @@ export default function OrdersPage() {
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    if (!localStorage.getItem("token")) router.push("/login");
+    if (!isAuthenticated()) router.push("/login");
   }, [router]);
 
   const { data: accounts = [] } = useQuery({ queryKey: ["accounts"], queryFn: api.accounts.list });

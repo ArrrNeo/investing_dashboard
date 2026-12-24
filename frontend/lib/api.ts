@@ -26,6 +26,8 @@ import type {
   RecurringUpdateRequest,
   SignalsResponse,
 } from "./types";
+import { IS_DEMO } from "./demo";
+import { demoApi } from "./demoApi";
 
 // Empty base — all /api/* calls are proxied to the backend by Next.js rewrites.
 // This means only port 3000 needs to be open to the browser.
@@ -62,6 +64,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export async function login(username: string, password: string): Promise<string> {
+  if (IS_DEMO) return "demo-token";
   const res = await fetch(`${BASE_URL}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -72,7 +75,7 @@ export async function login(username: string, password: string): Promise<string>
   return data.access_token;
 }
 
-export const api = {
+const realApi = {
   auth: {
     status: () => request<AuthStatus>("/api/auth/status"),
     register: async (username: string, password: string): Promise<string> => {
@@ -246,3 +249,5 @@ export const api = {
     },
   },
 };
+
+export const api: typeof realApi = IS_DEMO ? (demoApi as typeof realApi) : realApi;

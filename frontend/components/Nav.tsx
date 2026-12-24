@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { IS_DEMO, isAuthenticated } from "@/lib/demo";
 import { useHideAmounts } from "@/lib/hideAmounts";
 
 const LINKS = [
@@ -28,7 +29,7 @@ export function Nav({
   const { data: tradingSettings } = useQuery({
     queryKey: ["trading-settings"],
     queryFn: api.trading.getSettings,
-    enabled: typeof window !== "undefined" && !!localStorage.getItem("token"),
+    enabled: isAuthenticated(),
     staleTime: 60_000,
   });
 
@@ -41,6 +42,16 @@ export function Nav({
 
   return (
     <header className="border-b border-gray-800 bg-gray-900">
+      {IS_DEMO && (
+        <div className="flex flex-wrap items-center justify-center gap-2 border-b border-indigo-800/60 bg-indigo-950/70 px-4 py-1.5 text-xs text-indigo-200">
+          <span className="rounded bg-indigo-600/80 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+            Demo Showcase
+          </span>
+          <span>
+            Viewing synthetic multi-broker portfolio data · Read-only mode (no credentials or login required)
+          </span>
+        </div>
+      )}
       <div className="flex items-center gap-6 px-6 py-3">
         <span className="text-base font-semibold">Portfolio Tracker</span>
 
@@ -50,7 +61,7 @@ export function Nav({
               key={href}
               href={href}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-                pathname === href
+                pathname === href || (href !== "/" && pathname?.startsWith(href))
                   ? "bg-gray-800 text-gray-100"
                   : "text-gray-400 hover:bg-gray-800 hover:text-gray-200"
               }`}
@@ -64,17 +75,20 @@ export function Nav({
           {right}
           <Link
             href="/trade"
-            title="Trading Mode — click to configure guardrails"
+            title={IS_DEMO ? "Read-only demo showcase" : "Trading Mode — click to configure guardrails"}
             className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide border transition-colors ${
-              dryRun
-                ? "border-amber-700/70 bg-amber-950/60 text-amber-300 hover:bg-amber-900/60"
-                : "border-red-700/80 bg-red-950/70 text-red-300 hover:bg-red-900/70"
+              IS_DEMO
+                ? "border-indigo-700/70 bg-indigo-950/60 text-indigo-300 hover:bg-indigo-900/60"
+                : dryRun
+                  ? "border-amber-700/70 bg-amber-950/60 text-amber-300 hover:bg-amber-900/60"
+                  : "border-red-700/80 bg-red-950/70 text-red-300 hover:bg-red-900/70"
             }`}
           >
-            {dryRun ? "Dry Run" : "Live"}
+            {IS_DEMO ? "Read-Only Demo" : dryRun ? "Dry Run" : "Live"}
           </Link>
           <button
             onClick={() => (onNewTrade ? onNewTrade() : router.push("/trade"))}
+            title={IS_DEMO ? "Preview equity order ticket (read-only demo)" : "Open equity order ticket"}
             className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors"
           >
             + Trade
@@ -95,12 +109,14 @@ export function Nav({
               </svg>
             )}
           </button>
-          <button
-            onClick={logout}
-            className="rounded-lg px-3 py-1.5 text-sm text-gray-400 hover:bg-gray-800 hover:text-gray-200 transition-colors"
-          >
-            Sign out
-          </button>
+          {!IS_DEMO && (
+            <button
+              onClick={logout}
+              className="rounded-lg px-3 py-1.5 text-sm text-gray-400 hover:bg-gray-800 hover:text-gray-200 transition-colors"
+            >
+              Sign out
+            </button>
+          )}
         </div>
       </div>
     </header>

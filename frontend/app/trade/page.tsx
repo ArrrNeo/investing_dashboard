@@ -9,6 +9,7 @@ import { BrokerBadge } from "@/components/BrokerBadge";
 import { TradeModal } from "@/components/TradeModal";
 import { RecurringBuysPanel } from "@/components/RecurringBuysPanel";
 import { api } from "@/lib/api";
+import { IS_DEMO, isAuthenticated, DEMO_READONLY_TOOLTIP } from "@/lib/demo";
 import type { WorkingOrder } from "@/lib/types";
 
 function usd(n: number | null | undefined, decimals = 2) {
@@ -50,7 +51,7 @@ export default function TradingDeskPage() {
   const qc = useQueryClient();
 
   useEffect(() => {
-    if (!localStorage.getItem("token")) router.push("/login");
+    if (!isAuthenticated()) router.push("/login");
   }, [router]);
 
   const [tab, setTab] = useState<"open" | "recurring" | "audit">("open");
@@ -231,8 +232,9 @@ export default function TradingDeskPage() {
               <div className="flex items-center gap-2.5">
                 <button
                   onClick={handleToggleDryRun}
-                  disabled={updateSettingsMutation.isPending}
-                  className={`rounded-lg px-3.5 py-1.5 text-xs font-bold uppercase tracking-wide transition-colors ${
+                  disabled={IS_DEMO || updateSettingsMutation.isPending}
+                  title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-bold uppercase tracking-wide transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                     dryRun
                       ? "border border-amber-700 bg-amber-900/50 text-amber-300 hover:bg-amber-900/80"
                       : "border border-red-700 bg-red-900/60 text-red-200 hover:bg-red-900/90"
@@ -241,7 +243,11 @@ export default function TradingDeskPage() {
                   {dryRun ? "● DRY RUN MODE" : "● LIVE TRADING"}
                 </button>
                 <span className="text-xs text-gray-400">
-                  {dryRun ? "Orders simulate locally" : "Real orders sent to broker"}
+                  {IS_DEMO
+                    ? "Locked in read-only demo"
+                    : dryRun
+                      ? "Orders simulate locally"
+                      : "Real orders sent to broker"}
                 </span>
               </div>
 
@@ -253,8 +259,10 @@ export default function TradingDeskPage() {
                   min="0"
                   step="500"
                   value={capInput}
+                  disabled={IS_DEMO}
+                  title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
                   onChange={(e) => setCapInput(e.target.value)}
-                  className="w-28 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1 text-xs tabular-nums outline-none focus:border-indigo-500"
+                  className="w-28 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1 text-xs tabular-nums outline-none focus:border-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed"
                 />
                 <button
                   onClick={() =>
@@ -262,17 +270,25 @@ export default function TradingDeskPage() {
                       max_order_notional: Math.max(0, parseFloat(capInput) || 0),
                     })
                   }
-                  className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1 text-xs text-gray-200 hover:bg-gray-700"
+                  disabled={IS_DEMO || updateSettingsMutation.isPending}
+                  title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                  className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1 text-xs text-gray-200 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Save
                 </button>
               </div>
 
               {/* Extended Hours Toggle */}
-              <label className="flex items-center gap-2 border-l border-gray-800 pl-4 text-xs text-gray-300 cursor-pointer">
+              <label
+                title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                className={`flex items-center gap-2 border-l border-gray-800 pl-4 text-xs text-gray-300 ${
+                  IS_DEMO ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
+                }`}
+              >
                 <input
                   type="checkbox"
                   checked={settings?.allow_extended_hours ?? false}
+                  disabled={IS_DEMO}
                   onChange={(e) =>
                     updateSettingsMutation.mutate({ allow_extended_hours: e.target.checked })
                   }
@@ -429,7 +445,9 @@ export default function TradingDeskPage() {
                           {o.replaceable && (
                             <button
                               onClick={() => openReplace(o)}
-                              className="rounded border border-indigo-700/70 bg-indigo-950/40 px-2.5 py-1 text-xs font-medium text-indigo-300 hover:bg-indigo-900/50"
+                              disabled={IS_DEMO}
+                              title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                              className="rounded border border-indigo-700/70 bg-indigo-950/40 px-2.5 py-1 text-xs font-medium text-indigo-300 hover:bg-indigo-900/50 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               Replace
                             </button>
@@ -444,8 +462,9 @@ export default function TradingDeskPage() {
                                   });
                                 }
                               }}
-                              disabled={cancelMutation.isPending}
-                              className="rounded border border-red-800/70 bg-red-950/40 px-2.5 py-1 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:opacity-50"
+                              disabled={IS_DEMO || cancelMutation.isPending}
+                              title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                              className="rounded border border-red-800/70 bg-red-950/40 px-2.5 py-1 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               Cancel
                             </button>

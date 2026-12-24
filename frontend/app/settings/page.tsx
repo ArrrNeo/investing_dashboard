@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { Nav } from "@/components/Nav";
 import { api } from "@/lib/api";
+import { IS_DEMO, isAuthenticated, DEMO_READONLY_TOOLTIP } from "@/lib/demo";
 import type { Group } from "@/lib/types";
 
 const COLORS = [
@@ -16,7 +17,7 @@ export default function SettingsPage() {
   const qc = useQueryClient();
 
   useEffect(() => {
-    if (!localStorage.getItem("token")) router.push("/login");
+    if (!isAuthenticated()) router.push("/login");
   }, [router]);
 
   // ── Direct Broker Providers (Robinhood + Schwab) ──────────────────────────
@@ -200,6 +201,12 @@ export default function SettingsPage() {
     <div className="min-h-screen">
       <Nav />
       <main className="w-full space-y-8 px-6 py-6">
+        {IS_DEMO && (
+          <div className="rounded-xl border border-indigo-800/70 bg-indigo-950/40 px-4 py-3 text-xs text-indigo-200">
+            <span className="font-semibold text-white">Read-Only Demo Showcase:</span>{" "}
+            Broker credential setup, OAuth flows, live position syncs, and group edits are disabled in this static preview. In a self-hosted instance, Robinhood, Charles Schwab, and SnapTrade connect here.
+          </div>
+        )}
 
         {/* ── Direct Broker Providers (Robinhood & Charles Schwab) ────────── */}
         <section className="space-y-4">
@@ -213,8 +220,9 @@ export default function SettingsPage() {
             </div>
             <button
               onClick={() => syncPositionsMutation.mutate()}
-              disabled={syncPositionsMutation.isPending}
-              className="rounded-lg border border-indigo-700 bg-indigo-950/50 px-3 py-1.5 text-sm font-medium text-indigo-200 hover:bg-indigo-900/50 disabled:opacity-50"
+              disabled={IS_DEMO || syncPositionsMutation.isPending}
+              title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+              className="rounded-lg border border-indigo-700 bg-indigo-950/50 px-3 py-1.5 text-sm font-medium text-indigo-200 hover:bg-indigo-900/50 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {syncPositionsMutation.isPending ? "Queueing…" : "Sync Positions Now"}
             </button>
@@ -271,21 +279,24 @@ export default function SettingsPage() {
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <input
                   value={rhMfa}
+                  disabled={IS_DEMO}
                   onChange={(e) => setRhMfa(e.target.value)}
                   placeholder="Optional 6-digit MFA code"
-                  className="w-44 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
+                  className="w-44 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
                 />
                 <button
                   onClick={() => rhLoginMutation.mutate(false)}
-                  disabled={rhLoginMutation.isPending}
-                  className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
+                  disabled={IS_DEMO || rhLoginMutation.isPending}
+                  title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                  className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {rhLoginMutation.isPending ? "Logging in…" : "Connect / Refresh"}
                 </button>
                 <button
                   onClick={() => rhLoginMutation.mutate(true)}
-                  disabled={rhLoginMutation.isPending}
-                  className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800 disabled:opacity-50"
+                  disabled={IS_DEMO || rhLoginMutation.isPending}
+                  title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                  className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Force Fresh Login
                 </button>
@@ -321,8 +332,9 @@ export default function SettingsPage() {
                 {schwabStatus?.authenticated && (
                   <button
                     onClick={() => schwabRefreshMutation.mutate()}
-                    disabled={schwabRefreshMutation.isPending}
-                    className="rounded-lg border border-gray-700 px-2.5 py-1 text-xs text-gray-300 hover:bg-gray-800"
+                    disabled={IS_DEMO || schwabRefreshMutation.isPending}
+                    title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                    className="rounded-lg border border-gray-700 px-2.5 py-1 text-xs text-gray-300 hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     Refresh Token
                   </button>
@@ -354,29 +366,33 @@ export default function SettingsPage() {
               <div className="grid grid-cols-2 gap-2">
                 <input
                   value={schwabKey}
+                  disabled={IS_DEMO}
                   onChange={(e) => setSchwabKey(e.target.value)}
                   placeholder={schwabStatus?.app_key_masked ? `App Key (${schwabStatus.app_key_masked})` : "Schwab App Key"}
-                  className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
+                  className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
                 />
                 <input
                   type="password"
                   value={schwabSecret}
+                  disabled={IS_DEMO}
                   onChange={(e) => setSchwabSecret(e.target.value)}
                   placeholder={schwabStatus?.configured ? "App Secret (saved)" : "Schwab App Secret"}
-                  className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
+                  className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
                 />
               </div>
               <div className="flex gap-2">
                 <input
                   value={schwabCb}
+                  disabled={IS_DEMO}
                   onChange={(e) => setSchwabCb(e.target.value)}
                   placeholder="Callback URL (e.g. https://127.0.0.1:8000/api/brokers/schwab/callback)"
-                  className="flex-1 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
+                  className="flex-1 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
                 />
                 <button
                   onClick={() => schwabConfigMutation.mutate()}
-                  disabled={schwabConfigMutation.isPending}
-                  className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700"
+                  disabled={IS_DEMO || schwabConfigMutation.isPending}
+                  title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                  className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Save Keys
                 </button>
@@ -386,21 +402,24 @@ export default function SettingsPage() {
               <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   onClick={() => schwabOAuthOpenMutation.mutate()}
-                  disabled={!schwabStatus?.configured || schwabOAuthOpenMutation.isPending}
-                  className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-600 disabled:opacity-40"
+                  disabled={IS_DEMO || !schwabStatus?.configured || schwabOAuthOpenMutation.isPending}
+                  title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                  className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-600 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   1. Open Schwab OAuth Login
                 </button>
                 <input
                   value={schwabCode}
+                  disabled={IS_DEMO}
                   onChange={(e) => setSchwabCode(e.target.value)}
                   placeholder="2. Paste redirected callback URL or auth code"
-                  className="flex-1 min-w-48 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
+                  className="flex-1 min-w-48 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
                 />
                 <button
                   onClick={() => schwabExchangeMutation.mutate()}
-                  disabled={!schwabCode.trim() || schwabExchangeMutation.isPending}
-                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
+                  disabled={IS_DEMO || !schwabCode.trim() || schwabExchangeMutation.isPending}
+                  title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Complete OAuth
                 </button>
@@ -415,8 +434,9 @@ export default function SettingsPage() {
             <h2 className="text-lg font-semibold">SnapTrade Connections <span className="text-xs font-normal text-gray-500">(optional fallback)</span></h2>
             <button
               onClick={() => syncMutation.mutate()}
-              disabled={syncMutation.isPending}
-              className="rounded-lg border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-800 disabled:opacity-50"
+              disabled={IS_DEMO || syncMutation.isPending}
+              title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+              className="rounded-lg border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {syncMutation.isPending ? "Syncing…" : "Sync from SnapTrade"}
             </button>
@@ -467,8 +487,9 @@ export default function SettingsPage() {
                             reconnect: c.authorization_id,
                           })
                         }
-                        disabled={connectMutation.isPending}
-                        className="rounded-lg border border-emerald-700/70 bg-emerald-950/40 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-900/50"
+                        disabled={IS_DEMO || connectMutation.isPending}
+                        title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                        className="rounded-lg border border-emerald-700/70 bg-emerald-950/40 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-900/50 disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         Upgrade to Trade
                       </button>
@@ -481,14 +502,17 @@ export default function SettingsPage() {
                           reconnect: c.authorization_id,
                         })
                       }
-                      disabled={connectMutation.isPending}
-                      className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800"
+                      disabled={IS_DEMO || connectMutation.isPending}
+                      title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                      className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Reconnect
                     </button>
                     <button
                       onClick={() => { if (confirm(`Disconnect ${c.broker_name}?`)) disconnectMutation.mutate(c.authorization_id); }}
-                      className="rounded-lg px-3 py-1.5 text-xs text-red-400 hover:bg-red-900/20"
+                      disabled={IS_DEMO}
+                      title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                      className="rounded-lg px-3 py-1.5 text-xs text-red-400 hover:bg-red-900/20 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Disconnect
                     </button>
@@ -504,22 +528,25 @@ export default function SettingsPage() {
             <div className="flex flex-wrap gap-2">
               <input
                 value={brokerSlug}
+                disabled={IS_DEMO}
                 onChange={e => setBrokerSlug(e.target.value.toUpperCase())}
                 placeholder="Broker slug e.g. SCHWAB, ROBINHOOD"
-                className="flex-1 min-w-40 rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500"
+                className="flex-1 min-w-40 rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
               />
               <select
                 value={connType}
+                disabled={IS_DEMO}
                 onChange={e => setConnType(e.target.value as "read" | "trade")}
-                className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500"
+                className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <option value="trade">Trade (Read + Execute)</option>
                 <option value="read">Read-Only</option>
               </select>
               <button
                 onClick={() => connectMutation.mutate(undefined)}
-                disabled={connectMutation.isPending || !brokerSlug}
-                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-medium hover:bg-indigo-500 disabled:opacity-50"
+                disabled={IS_DEMO || connectMutation.isPending || !brokerSlug}
+                title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-medium hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {connectMutation.isPending ? "…" : "Generate Link"}
               </button>
@@ -583,10 +610,17 @@ export default function SettingsPage() {
                         <span className="text-xs text-gray-500">{g.tickers.length} positions</span>
                       </div>
                       <div className="flex gap-2">
-                        <button onClick={() => startEdit(g)} className="text-xs text-gray-400 hover:text-gray-200">Edit</button>
+                        <button
+                          onClick={() => startEdit(g)}
+                          disabled={IS_DEMO}
+                          title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                          className="text-xs text-gray-400 hover:text-gray-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >Edit</button>
                         <button
                           onClick={() => { if (confirm(`Delete group "${g.name}"?`)) deleteGroup.mutate(g.id); }}
-                          className="text-xs text-red-400 hover:text-red-300"
+                          disabled={IS_DEMO}
+                          title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                          className="text-xs text-red-400 hover:text-red-300 disabled:opacity-40 disabled:cursor-not-allowed"
                         >Delete</button>
                       </div>
                     </div>
@@ -601,24 +635,28 @@ export default function SettingsPage() {
             <h3 className="text-sm font-medium text-gray-300">New group</h3>
             <div className="flex flex-wrap items-center gap-2">
               <input
-                value={newGroupName} onChange={e => setNewGroupName(e.target.value)}
+                value={newGroupName}
+                disabled={IS_DEMO}
+                onChange={e => setNewGroupName(e.target.value)}
                 placeholder="Group name"
-                className="flex-1 min-w-32 rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500"
+                className="flex-1 min-w-32 rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm outline-none focus:border-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
               />
               <div className="flex gap-1">
                 {COLORS.map(c => (
                   <button
                     key={c}
+                    disabled={IS_DEMO}
                     style={{ backgroundColor: c }}
                     onClick={() => setNewGroupColor(c)}
-                    className={`h-6 w-6 rounded-full ${newGroupColor === c ? "ring-2 ring-white ring-offset-1 ring-offset-gray-900" : ""}`}
+                    className={`h-6 w-6 rounded-full disabled:opacity-50 disabled:cursor-not-allowed ${newGroupColor === c ? "ring-2 ring-white ring-offset-1 ring-offset-gray-900" : ""}`}
                   />
                 ))}
               </div>
               <button
                 onClick={() => createGroup.mutate()}
-                disabled={!newGroupName.trim()}
-                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-medium hover:bg-indigo-500 disabled:opacity-50"
+                disabled={IS_DEMO || !newGroupName.trim()}
+                title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-medium hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Create
               </button>

@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { IS_DEMO, isAuthenticated } from "@/lib/demo";
 import { Nav } from "@/components/Nav";
 import { AccountSelector } from "@/components/AccountSelector";
 import { PortfolioTable } from "@/components/PortfolioTable";
@@ -43,7 +44,7 @@ export default function DashboardPage() {
   }
 
   useEffect(() => {
-    if (!localStorage.getItem("token")) { router.push("/login"); return; }
+    if (!isAuthenticated()) { router.push("/login"); return; }
     const id = setInterval(() => setMarketOpen(isMarketOpen()), 60_000);
     return () => clearInterval(id);
   }, [router]);
@@ -59,7 +60,7 @@ export default function DashboardPage() {
   const { data: portfolio, isLoading: portfolioLoading, error, refetch } = useQuery({
     queryKey: ["portfolio", selectedId],
     queryFn: () => selectedId === "ALL" ? api.portfolio.all() : api.portfolio.get(selectedId),
-    enabled: typeof window !== "undefined" && !!localStorage.getItem("token"),
+    enabled: isAuthenticated(),
     refetchInterval,
     staleTime: 4 * 60 * 1000,
   });
@@ -162,7 +163,9 @@ export default function DashboardPage() {
         {/* Status line */}
         {dataAsOf && !isStale && (
           <p className="text-xs text-gray-500">
-            Data as of {formatAge(stalenessMs)} · worker refreshes every {marketOpen ? "5m" : "60m"}
+            {IS_DEMO
+              ? "Synthetic demo dataset · multi-broker showcase (Robinhood + Schwab)"
+              : `Data as of ${formatAge(stalenessMs)} · worker refreshes every ${marketOpen ? "5m" : "60m"}`}
           </p>
         )}
 

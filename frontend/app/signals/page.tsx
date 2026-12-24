@@ -8,6 +8,7 @@ import { Nav } from "@/components/Nav";
 import { TradeModal, type TradePreset } from "@/components/TradeModal";
 import { SignalsGuideModal } from "@/components/SignalsGuideModal";
 import { api } from "@/lib/api";
+import { isAuthenticated } from "@/lib/demo";
 import type { OpportunityItem } from "@/lib/types";
 import { useHideAmounts, HIDDEN } from "@/lib/hideAmounts";
 
@@ -162,7 +163,7 @@ export default function SignalsPage() {
   const { hide } = useHideAmounts();
 
   useEffect(() => {
-    if (!localStorage.getItem("token")) router.push("/login");
+    if (!isAuthenticated()) router.push("/login");
   }, [router]);
 
   const [accountFilter, setAccountFilter] = useState("ALL");
