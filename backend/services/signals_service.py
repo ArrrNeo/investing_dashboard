@@ -23,6 +23,11 @@ from models.orm_models import (
     ValuationHistory,
 )
 from models.schemas import OpportunityItem, SignalsResponse
+from services.account_prefs_service import (
+    get_hidden_account_ids,
+    get_preferences_map,
+    resolve_display_name,
+)
 from services.activity_service import query_trade_stats
 
 
@@ -78,9 +83,14 @@ def compute_signals(
     account_id: str | None = None,
     lookback_days: int = 730,
 ) -> SignalsResponse:
+    prefs = get_preferences_map(user.id, db)
+    hidden_ids = get_hidden_account_ids(user.id, db, prefs=prefs)
+
     q = db.query(PositionCache).filter(PositionCache.user_id == user.id)
     if account_id and account_id.upper() != "ALL":
         q = q.filter(PositionCache.account_id == account_id)
+    elif hidden_ids:
+        q = q.filter(PositionCache.account_id.notin_(hidden_ids))
     raw_rows = q.all()
 
     total_portfolio_value = sum(max(0.0, float(r.market_value or 0.0)) for r in raw_rows)
@@ -111,8 +121,9 @@ def compute_signals(
         g["units"] += u
         g["cost_total"] += cb * u
         g["market_value"] += mv
-        if r.account_name not in g["accounts"]:
-            g["accounts"].append(r.account_name)
+        acct_label = resolve_display_name(r.account_id, r.account_name, prefs)
+        if acct_label not in g["accounts"]:
+            g["accounts"].append(acct_label)
         if mv > g["primary_mv"]:
             g["primary_mv"] = mv
             g["primary_account_id"] = r.account_id

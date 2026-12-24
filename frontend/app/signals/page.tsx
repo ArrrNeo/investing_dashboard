@@ -178,7 +178,7 @@ export default function SignalsPage() {
 
   const { data: accounts = [] } = useQuery({
     queryKey: ["accounts"],
-    queryFn: api.accounts.list,
+    queryFn: () => api.accounts.list(),
   });
 
   const { data, isLoading, error, refetch } = useQuery({

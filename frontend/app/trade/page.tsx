@@ -69,7 +69,7 @@ export default function TradingDeskPage() {
 
   const { data: accounts = [] } = useQuery({
     queryKey: ["accounts"],
-    queryFn: api.accounts.list,
+    queryFn: () => api.accounts.list(),
   });
 
   const { data: directStatus } = useQuery({

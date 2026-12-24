@@ -1,6 +1,9 @@
 export interface Account {
   id: string;
   name: string;
+  raw_name?: string | null;
+  display_name?: string | null;
+  is_hidden?: boolean;
   number: string;
   institution_name: string;
   broker_name: string;
@@ -10,6 +13,13 @@ export interface Account {
   connection_type?: string;
   tradable?: boolean;
   disabled?: boolean;
+}
+
+export interface AccountPreference {
+  account_id: string;
+  display_name: string | null;
+  is_hidden: boolean;
+  updated_at: string | null;
 }
 
 export interface Position {

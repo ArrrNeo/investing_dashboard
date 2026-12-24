@@ -4,9 +4,19 @@ import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { Nav } from "@/components/Nav";
+import { BrokerBadge } from "@/components/BrokerBadge";
 import { api } from "@/lib/api";
 import { IS_DEMO, isAuthenticated, DEMO_READONLY_TOOLTIP } from "@/lib/demo";
-import type { Group } from "@/lib/types";
+import type { Account, Group } from "@/lib/types";
+
+function fmtUsd(n: number) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(n);
+}
 
 const COLORS = [
   "#6366f1","#ec4899","#f59e0b","#10b981","#3b82f6","#ef4444","#8b5cf6","#06b6d4","#84cc16","#f97316",
@@ -110,6 +120,98 @@ export default function SettingsPage() {
       qc.invalidateQueries({ queryKey: ["portfolio"] });
     },
   });
+
+  // ── Account Visibility & Display Names ────────────────────────────────────
+
+  const { data: allAccounts = [], isLoading: allAccountsLoading } = useQuery({
+    queryKey: ["accounts", "all"],
+    queryFn: () => api.accounts.list({ includeHidden: true }),
+  });
+
+  const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
+  const [acctPrefMsg, setAcctPrefMsg] = useState<string | null>(null);
+  const [acctPrefErr, setAcctPrefErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!allAccounts.length) return;
+    setNameDrafts((prev) => {
+      const next = { ...prev };
+      for (const a of allAccounts) {
+        if (!(a.id in next)) {
+          next[a.id] = a.display_name ?? "";
+        }
+      }
+      return next;
+    });
+  }, [allAccounts]);
+
+  function invalidateAfterAccountPrefChange() {
+    qc.invalidateQueries({ queryKey: ["accounts"] });
+    qc.invalidateQueries({ queryKey: ["portfolio"] });
+    qc.invalidateQueries({ queryKey: ["signals"] });
+    qc.invalidateQueries({ queryKey: ["orders"] });
+    qc.invalidateQueries({ queryKey: ["open-orders"] });
+    qc.invalidateQueries({ queryKey: ["recurring-schedules"] });
+    qc.invalidateQueries({ queryKey: ["trading-audit"] });
+  }
+
+  const updateAccountPrefMutation = useMutation({
+    mutationFn: (vars: {
+      accountId: string;
+      display_name?: string | null;
+      is_hidden?: boolean;
+      label?: string;
+    }) => {
+      const body: { display_name?: string | null; is_hidden?: boolean } = {};
+      if ("display_name" in vars) body.display_name = vars.display_name;
+      if ("is_hidden" in vars) body.is_hidden = vars.is_hidden;
+      return api.accounts.updatePreferences(vars.accountId, body);
+    },
+    onSuccess: (res, vars) => {
+      setAcctPrefErr(null);
+      if ("display_name" in vars) {
+        setNameDrafts((prev) => ({ ...prev, [vars.accountId]: res.display_name ?? "" }));
+      }
+      setAcctPrefMsg(
+        vars.label
+          ? `${vars.label} — updated on webpage and queued for Google Sheet sync.`
+          : "Account settings saved — updated on webpage and queued for Google Sheet sync."
+      );
+      invalidateAfterAccountPrefChange();
+    },
+    onError: (e) => {
+      setAcctPrefMsg(null);
+      setAcctPrefErr(e instanceof Error ? e.message : String(e));
+    },
+  });
+
+  const hideZeroAccountsMutation = useMutation({
+    mutationFn: async (zeroAccounts: Account[]) => {
+      await Promise.all(
+        zeroAccounts.map((a) =>
+          api.accounts.updatePreferences(a.id, { is_hidden: true })
+        )
+      );
+      return zeroAccounts.length;
+    },
+    onSuccess: (count) => {
+      setAcctPrefErr(null);
+      setAcctPrefMsg(
+        `Hidden ${count} zero-value account${count !== 1 ? "s" : ""} — updated on webpage and queued for Google Sheet sync.`
+      );
+      invalidateAfterAccountPrefChange();
+    },
+    onError: (e) => {
+      setAcctPrefMsg(null);
+      setAcctPrefErr(e instanceof Error ? e.message : String(e));
+    },
+  });
+
+  const visibleZeroAccounts = allAccounts.filter(
+    (a) => !a.is_hidden && Math.abs(a.total_value) < 0.01
+  );
+  const hiddenCount = allAccounts.filter((a) => a.is_hidden).length;
+  const visibleCount = allAccounts.length - hiddenCount;
 
   // ── Broker connections (SnapTrade) ────────────────────────────────────────
 
@@ -426,6 +528,216 @@ export default function SettingsPage() {
               </div>
             </div>
           </div>
+        </section>
+
+        {/* ── Accounts: Visibility & Display Names ───────────────────────── */}
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold">Accounts — Visibility &amp; Display Names</h2>
+              <p className="text-xs text-gray-400">
+                Hide zero-value or untracked accounts and override broker API names. Applies across the webpage (Portfolio, Signals, Orders, Trading Desk) and Google Sheets export.
+                {allAccounts.length > 0 && (
+                  <span className="ml-2 text-gray-300">
+                    ({visibleCount} visible · {hiddenCount} hidden)
+                  </span>
+                )}
+              </p>
+            </div>
+            {visibleZeroAccounts.length > 0 && (
+              <button
+                onClick={() => hideZeroAccountsMutation.mutate(visibleZeroAccounts)}
+                disabled={IS_DEMO || hideZeroAccountsMutation.isPending}
+                title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                className="rounded-lg border border-amber-700/70 bg-amber-950/40 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-900/50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {hideZeroAccountsMutation.isPending
+                  ? "Hiding…"
+                  : `Hide All $0 Accounts (${visibleZeroAccounts.length})`}
+              </button>
+            )}
+          </div>
+
+          {acctPrefErr && (
+            <div className="rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+              {acctPrefErr}
+            </div>
+          )}
+          {acctPrefMsg && (
+            <div className="rounded-lg border border-emerald-900/70 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">
+              {acctPrefMsg}
+            </div>
+          )}
+
+          {allAccountsLoading ? (
+            <p className="text-sm text-gray-400">Loading accounts…</p>
+          ) : allAccounts.length === 0 ? (
+            <p className="text-sm text-gray-400">No broker accounts discovered yet.</p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-gray-800 bg-gray-900">
+              <table className="w-full text-sm">
+                <thead className="border-b border-gray-800 bg-gray-950/50">
+                  <tr>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-gray-400">Visible</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-gray-400">Broker / API Account</th>
+                    <th className="px-4 py-2.5 text-right text-xs font-medium text-gray-400">Balance</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-gray-400">
+                      Display Name <span className="font-normal text-gray-500">(Webpage &amp; Google Sheet)</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-800">
+                  {allAccounts.map((acct) => {
+                    const isHidden = Boolean(acct.is_hidden);
+                    const rawName = acct.raw_name || acct.name;
+                    const savedCustom = acct.display_name ?? "";
+                    const draft = nameDrafts[acct.id] ?? savedCustom;
+                    const isDirty = draft.trim() !== savedCustom.trim();
+                    const isZero = Math.abs(acct.total_value) < 0.01;
+
+                    return (
+                      <tr
+                        key={acct.id}
+                        className={`transition-colors ${
+                          isHidden ? "bg-gray-950/40 opacity-60" : "hover:bg-gray-800/30"
+                        }`}
+                      >
+                        {/* Show / Hide toggle */}
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <button
+                            type="button"
+                            disabled={IS_DEMO || updateAccountPrefMutation.isPending}
+                            title={
+                              IS_DEMO
+                                ? DEMO_READONLY_TOOLTIP
+                                : isHidden
+                                  ? "Show this account"
+                                  : "Hide this account"
+                            }
+                            onClick={() =>
+                              updateAccountPrefMutation.mutate({
+                                accountId: acct.id,
+                                is_hidden: !isHidden,
+                                label: !isHidden
+                                  ? `Hidden "${acct.name}"`
+                                  : `Showing "${acct.name}"`,
+                              })
+                            }
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                              isHidden
+                                ? "border-gray-700 bg-gray-800 text-gray-400 hover:border-gray-600 hover:text-gray-200"
+                                : "border-emerald-700/70 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50"
+                            }`}
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                isHidden ? "bg-gray-500" : "bg-emerald-400"
+                              }`}
+                            />
+                            {isHidden ? "Hidden" : "Visible"}
+                          </button>
+                        </td>
+
+                        {/* Broker & Provider Name */}
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <BrokerBadge broker={acct.broker_name} compact />
+                            <span className="font-medium text-gray-100">{acct.name}</span>
+                            {acct.number && (
+                              <span className="font-mono text-[11px] text-gray-500">
+                                {acct.number}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-gray-500">
+                            API name: <span className="font-mono text-gray-400">{rawName}</span>
+                            {" · "}ID: <span className="font-mono">{acct.id}</span>
+                          </div>
+                        </td>
+
+                        {/* Balance */}
+                        <td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">
+                          <span className={isZero ? "text-gray-500" : "font-medium text-gray-200"}>
+                            {fmtUsd(acct.total_value)}
+                          </span>
+                          {isZero && (
+                            <span className="ml-1.5 rounded bg-gray-800 px-1.5 py-0.5 text-[10px] font-medium text-gray-400">
+                              $0
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Custom Display Name Input */}
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={draft}
+                              maxLength={80}
+                              disabled={IS_DEMO}
+                              onChange={(e) =>
+                                setNameDrafts((prev) => ({
+                                  ...prev,
+                                  [acct.id]: e.target.value,
+                                }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" && isDirty && !IS_DEMO) {
+                                  updateAccountPrefMutation.mutate({
+                                    accountId: acct.id,
+                                    display_name: draft.trim() || null,
+                                    label: draft.trim()
+                                      ? `Renamed to "${draft.trim()}"`
+                                      : `Reset "${rawName}" to API name`,
+                                  });
+                                }
+                              }}
+                              placeholder={rawName}
+                              className="min-w-52 flex-1 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs text-gray-100 placeholder-gray-500 outline-none focus:border-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                            />
+                            <button
+                              type="button"
+                              disabled={IS_DEMO || !isDirty || updateAccountPrefMutation.isPending}
+                              title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
+                              onClick={() =>
+                                updateAccountPrefMutation.mutate({
+                                  accountId: acct.id,
+                                  display_name: draft.trim() || null,
+                                  label: draft.trim()
+                                    ? `Renamed to "${draft.trim()}"`
+                                    : `Reset "${rawName}" to API name`,
+                                })
+                              }
+                              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              Save
+                            </button>
+                            {savedCustom && (
+                              <button
+                                type="button"
+                                disabled={IS_DEMO || updateAccountPrefMutation.isPending}
+                                title={IS_DEMO ? DEMO_READONLY_TOOLTIP : "Reset back to broker API name"}
+                                onClick={() =>
+                                  updateAccountPrefMutation.mutate({
+                                    accountId: acct.id,
+                                    display_name: null,
+                                    label: `Reset "${rawName}" to API name`,
+                                  })
+                                }
+                                className="rounded-lg border border-gray-700 px-2.5 py-1.5 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
 
         {/* ── SnapTrade Broker Connections (Fallback) ────────────────────── */}

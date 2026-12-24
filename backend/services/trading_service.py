@@ -36,6 +36,12 @@ from models.schemas import (
     TradingSettingsUpdate,
     WorkingOrder,
 )
+from services.account_prefs_service import (
+    get_hidden_account_ids,
+    get_preferences_map,
+    is_account_hidden,
+    resolve_display_name,
+)
 from services.brokers import broker_manager
 from services.yfinance_service import yfinance_svc
 
@@ -139,11 +145,12 @@ def update_settings(user_id: str, updates: TradingSettingsUpdate, db: Session) -
 # ---------------------------------------------------------------------------
 
 def get_user_accounts_map(user: AppUser, db: Session) -> dict[str, dict[str, Any]]:
-    """Build {account_id: meta} from cached SnapTrade accounts + BrokerConnection + PositionCache."""
+    """Build {account_id: meta} from cached accounts + BrokerConnection + PositionCache + AccountPreference."""
     conns_by_auth = {
         c.authorization_id: c
         for c in db.query(BrokerConnection).filter(BrokerConnection.user_id == user.id).all()
     }
+    prefs = get_preferences_map(user.id, db)
     accounts_map: dict[str, dict[str, Any]] = {}
 
     cached = _ACCT_CACHE.get(f"accounts_{user.id}", ttl_seconds=86400 * 365) or []
@@ -151,21 +158,24 @@ def get_user_accounts_map(user: AppUser, db: Session) -> dict[str, dict[str, Any
         aid = acct.get("id")
         if not aid:
             continue
+        raw_name = acct.get("name") or aid
         auth_id = acct.get("authorization_id", "")
         if auth_id.startswith("direct_"):
             conn_type = (acct.get("connection_type") or "trade").lower()
             disabled = bool(acct.get("disabled", False))
             tradable = bool(acct.get("tradable", True)) and not disabled
-            broker_name = acct.get("broker_name") or _infer_broker_from_name(acct.get("name", ""))
+            broker_name = acct.get("broker_name") or _infer_broker_from_name(raw_name)
         else:
             conn = conns_by_auth.get(auth_id)
             conn_type = (conn.connection_type if conn else acct.get("connection_type") or "read").lower()
             disabled = (conn.status == "disabled") if conn else bool(acct.get("disabled", False))
             tradable = conn_type == "trade" and not disabled
-            broker_name = (conn.broker_name if conn else acct.get("broker_name")) or _infer_broker_from_name(acct.get("name", ""))
+            broker_name = (conn.broker_name if conn else acct.get("broker_name")) or _infer_broker_from_name(raw_name)
         accounts_map[aid] = {
             "account_id": aid,
-            "account_name": acct.get("name") or aid,
+            "account_name": resolve_display_name(aid, raw_name, prefs),
+            "raw_account_name": raw_name,
+            "is_hidden": is_account_hidden(aid, prefs),
             "broker_name": broker_name,
             "authorization_id": auth_id,
             "connection_type": conn_type,
@@ -186,7 +196,9 @@ def get_user_accounts_map(user: AppUser, db: Session) -> dict[str, dict[str, Any
         if aid not in accounts_map:
             accounts_map[aid] = {
                 "account_id": aid,
-                "account_name": aname,
+                "account_name": resolve_display_name(aid, aname, prefs),
+                "raw_account_name": aname,
+                "is_hidden": is_account_hidden(aid, prefs),
                 "broker_name": _infer_broker_from_name(aname),
                 "authorization_id": "",
                 "connection_type": "read",
@@ -445,6 +457,7 @@ def _log_audit(
 def get_audit_log(
     user_id: str, db: Session, limit: int = 100, account_id: str | None = None
 ) -> list[AuditLogEntry]:
+    prefs = get_preferences_map(user_id, db)
     q = db.query(OrderAuditLog).filter(OrderAuditLog.user_id == user_id)
     if account_id and account_id.upper() != "ALL":
         q = q.filter(OrderAuditLog.account_id == account_id)
@@ -456,7 +469,7 @@ def get_audit_log(
             action=r.action,
             broker_name=r.broker_name,
             account_id=r.account_id,
-            account_name=r.account_name,
+            account_name=resolve_display_name(r.account_id, r.account_name, prefs),
             symbol=r.symbol,
             side=r.side,
             order_type=r.order_type,
@@ -818,16 +831,23 @@ def get_open_orders(
     user: AppUser, db: Session, account_id: str | None = None
 ) -> list[WorkingOrder]:
     results: list[WorkingOrder] = []
+    prefs = get_preferences_map(user.id, db)
+    hidden_ids = get_hidden_account_ids(user.id, db, prefs=prefs)
+    filter_all = not account_id or account_id.upper() == "ALL"
 
     # 1. Dry-run open orders from local DB
     dq = db.query(DryRunOrder).filter(
         DryRunOrder.user_id == user.id,
         DryRunOrder.state.in_(["working", "open"]),
     )
-    if account_id and account_id.upper() != "ALL":
+    if not filter_all:
         dq = dq.filter(DryRunOrder.account_id == account_id)
+    elif hidden_ids:
+        dq = dq.filter(DryRunOrder.account_id.notin_(hidden_ids))
     for row in dq.order_by(DryRunOrder.updated_at.desc()).all():
-        results.append(_dry_run_to_working_order(row))
+        wo = _dry_run_to_working_order(row)
+        wo.account_name = resolve_display_name(row.account_id, row.account_name, prefs)
+        results.append(wo)
 
     # 2. Live open orders from active broker accounts
     accounts_map = get_user_accounts_map(user, db)
@@ -835,7 +855,10 @@ def get_open_orders(
         (aid, meta)
         for aid, meta in accounts_map.items()
         if not meta.get("disabled")
-        and (not account_id or account_id.upper() == "ALL" or aid == account_id)
+        and (
+            (not filter_all and aid == account_id)
+            or (filter_all and not meta.get("is_hidden"))
+        )
     ]
     for aid, meta in active_accounts:
         try:
@@ -1076,8 +1099,19 @@ def get_recurring_schedules(
     db: Session,
     account_id: str | None = None,
 ) -> list[RecurringSchedule]:
+    prefs = get_preferences_map(user.id, db)
+    hidden_ids = get_hidden_account_ids(user.id, db, prefs=prefs)
+    filter_all = not account_id or account_id.upper() == "ALL"
     rows = broker_manager.get_recurring_schedules(account_id=account_id)
-    return [RecurringSchedule(**r) for r in rows]
+    out: list[RecurringSchedule] = []
+    for r in rows:
+        aid = r.get("account_id") or ""
+        if filter_all and aid in hidden_ids:
+            continue
+        item = dict(r)
+        item["account_name"] = resolve_display_name(aid, item.get("account_name") or aid, prefs)
+        out.append(RecurringSchedule(**item))
+    return out
 
 
 def create_recurring_schedule(

@@ -49,7 +49,7 @@ export default function OrdersPage() {
     if (!isAuthenticated()) router.push("/login");
   }, [router]);
 
-  const { data: accounts = [] } = useQuery({ queryKey: ["accounts"], queryFn: api.accounts.list });
+  const { data: accounts = [] } = useQuery({ queryKey: ["accounts"], queryFn: () => api.accounts.list() });
 
   const { data: orders = [], isLoading } = useQuery({
     queryKey: ["orders", selectedAccount],

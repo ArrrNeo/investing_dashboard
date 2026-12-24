@@ -13,17 +13,23 @@ from sqlalchemy import func
 from models.database import get_db
 from models.orm_models import AppUser, AccountActivity
 from models.schemas import Order, TradeSide, TickerTradeStats, TradeStatsResponse
+from services.account_prefs_service import (
+    get_hidden_account_ids,
+    get_preferences_map,
+    resolve_display_name,
+)
 from services.auth_service import get_current_user
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
 
-def _activity_to_order(row: AccountActivity) -> Order | None:
+def _activity_to_order(row: AccountActivity, prefs: dict | None = None) -> Order | None:
     if not row.ticker:
         return None
     action = row.type or ""
     if action not in ("BUY", "SELL"):
         return None
+    raw_acct_name = row.account_name or row.account_id
     return Order(
         id=row.id,
         ticker=row.ticker,
@@ -40,7 +46,7 @@ def _activity_to_order(row: AccountActivity) -> Order | None:
         time_placed=row.trade_date,
         time_executed=row.trade_date,
         account_id=row.account_id,
-        account_name=row.account_name or row.account_id,
+        account_name=resolve_display_name(row.account_id, raw_acct_name, prefs or {}),
     )
 
 
@@ -102,17 +108,16 @@ def get_all_orders(
     current_user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    rows = (
-        db.query(AccountActivity)
-        .filter(
-            AccountActivity.user_id == current_user.id,
-            AccountActivity.type.in_(["BUY", "SELL"]),
-        )
-        .order_by(AccountActivity.trade_date.desc())
-        .limit(500)
-        .all()
+    prefs = get_preferences_map(current_user.id, db)
+    hidden_ids = get_hidden_account_ids(current_user.id, db, prefs=prefs)
+    q = db.query(AccountActivity).filter(
+        AccountActivity.user_id == current_user.id,
+        AccountActivity.type.in_(["BUY", "SELL"]),
     )
-    return [o for row in rows if (o := _activity_to_order(row))]
+    if hidden_ids:
+        q = q.filter(AccountActivity.account_id.notin_(hidden_ids))
+    rows = q.order_by(AccountActivity.trade_date.desc()).limit(500).all()
+    return [o for row in rows if (o := _activity_to_order(row, prefs))]
 
 
 @router.get("/{account_id}", response_model=list[Order])
@@ -121,6 +126,7 @@ def get_orders(
     current_user: AppUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    prefs = get_preferences_map(current_user.id, db)
     rows = (
         db.query(AccountActivity)
         .filter(
@@ -132,7 +138,7 @@ def get_orders(
         .limit(500)
         .all()
     )
-    return [o for row in rows if (o := _activity_to_order(row))]
+    return [o for row in rows if (o := _activity_to_order(row, prefs))]
 
 
 # ---------------------------------------------------------------------------

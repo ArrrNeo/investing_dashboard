@@ -8,6 +8,11 @@ from models.orm_models import (
     PositionCache, TickerMarketData, TickerDetails, TickerFundamentals,
 )
 from models.schemas import Position, PortfolioResponse
+from services.account_prefs_service import (
+    get_hidden_account_ids,
+    get_preferences_map,
+    resolve_display_name,
+)
 from services.auth_service import get_current_user
 from services.brokers import broker_manager
 from services.trading_service import get_user_accounts_map, _infer_broker_from_name
@@ -166,9 +171,11 @@ def _cache_rows_to_positions(
     notes: dict,
     assignments: dict,
     broker_by_account: dict[str, str] | None = None,
+    account_prefs: dict | None = None,
 ) -> list[Position]:
     positions = []
     broker_map = broker_by_account or {}
+    prefs = account_prefs or {}
     for row in rows:
         t = row.ticker
         md = market.get(t)
@@ -206,7 +213,7 @@ def _cache_rows_to_positions(
             unrealized_pnl=unrealized_pnl,
             unrealized_pnl_pct=unrealized_pnl_pct,
             account_id=row.account_id,
-            account_name=row.account_name,
+            account_name=resolve_display_name(row.account_id, row.account_name, prefs),
             broker_name=broker_map.get(row.account_id) or _infer_broker_from_name(row.account_name),
             option_type=row.option_type,
             strike_price=row.strike_price,
@@ -275,17 +282,22 @@ def _build_response(
     market, details, fundamentals, notes, assignments = _load_enrichment(tickers, user.id, db)
     acct_map = get_user_accounts_map(user, db)
     broker_by_account = {aid: meta["broker_name"] for aid, meta in acct_map.items()}
+    prefs = get_preferences_map(user.id, db)
     positions = _cache_rows_to_positions(
-        cache_rows, market, details, fundamentals, notes, assignments, broker_by_account
+        cache_rows, market, details, fundamentals, notes, assignments, broker_by_account, prefs
     )
 
     data_as_of = min((r.fetched_at for r in cache_rows), default=datetime.now(timezone.utc))
     if data_as_of.tzinfo is None:
         data_as_of = data_as_of.replace(tzinfo=timezone.utc)
 
+    resolved_acct_name = (
+        account_name if account_id == "ALL" else resolve_display_name(account_id, account_name, prefs)
+    )
+
     return PortfolioResponse(
         account_id=account_id,
-        account_name=account_name,
+        account_name=resolved_acct_name,
         positions=positions,
         total_market_value=round(sum(p.market_value for p in positions), 2),
         total_unrealized_pnl=round(sum(p.unrealized_pnl for p in positions), 2),
@@ -334,5 +346,9 @@ def get_all_portfolios(
         rows = db.query(PositionCache).filter(
             PositionCache.user_id == current_user.id,
         ).all()
+
+    hidden_ids = get_hidden_account_ids(current_user.id, db)
+    if hidden_ids:
+        rows = [r for r in rows if r.account_id not in hidden_ids]
 
     return _build_response("ALL", "All Accounts", rows, current_user, db)

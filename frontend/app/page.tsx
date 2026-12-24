@@ -53,9 +53,22 @@ export default function DashboardPage() {
 
   const { data: accounts = [], isLoading: accountsLoading } = useQuery({
     queryKey: ["accounts"],
-    queryFn: api.accounts.list,
+    queryFn: () => api.accounts.list(),
     refetchInterval,
   });
+
+  // If the previously selected account was hidden in Settings, fall back to ALL
+  useEffect(() => {
+    if (
+      !accountsLoading &&
+      selectedId !== "ALL" &&
+      accounts.length > 0 &&
+      !accounts.some((a) => a.id === selectedId)
+    ) {
+      localStorage.setItem("selected_account", "ALL");
+      setSelectedId("ALL");
+    }
+  }, [accounts, accountsLoading, selectedId]);
 
   const { data: portfolio, isLoading: portfolioLoading, error, refetch } = useQuery({
     queryKey: ["portfolio", selectedId],

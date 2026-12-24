@@ -1,5 +1,6 @@
 import type {
   Account,
+  AccountPreference,
   PortfolioResponse,
   BrokerConnection,
   DirectBrokersStatus,
@@ -93,7 +94,20 @@ const realApi = {
     },
   },
   accounts: {
-    list: () => request<Account[]>("/api/accounts"),
+    list: (opts?: { includeHidden?: boolean }) =>
+      request<Account[]>(
+        opts?.includeHidden === true
+          ? "/api/accounts?include_hidden=true"
+          : "/api/accounts"
+      ),
+    updatePreferences: (
+      accountId: string,
+      body: { display_name?: string | null; is_hidden?: boolean }
+    ) =>
+      request<AccountPreference>(
+        `/api/accounts/${encodeURIComponent(accountId)}/preferences`,
+        { method: "PUT", body: JSON.stringify(body) }
+      ),
   },
   portfolio: {
     get: (accountId: string) =>

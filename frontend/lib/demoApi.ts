@@ -111,7 +111,8 @@ export const demoApi = {
     register: async () => readOnlyReject<string>(),
   },
   accounts: {
-    list: async () => getDemoAccounts(),
+    list: async (_opts?: { includeHidden?: boolean }) => getDemoAccounts(),
+    updatePreferences: async () => readOnlyReject(),
   },
   portfolio: {
     get: async (accountId: string) => getDemoPortfolio(accountId),

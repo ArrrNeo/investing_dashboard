@@ -27,6 +27,23 @@ class AppUser(Base):
     broker_connections: Mapped[list["BrokerConnection"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     notes: Mapped[list["Note"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     groups: Mapped[list["Group"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    account_preferences: Mapped[list["AccountPreference"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+
+class AccountPreference(Base):
+    """Per-user per-account display settings: custom display name and visibility."""
+    __tablename__ = "account_preferences"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("app_users.id"), nullable=False, index=True)
+    account_id: Mapped[str] = mapped_column(String, nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+    user: Mapped["AppUser"] = relationship(back_populates="account_preferences")
+
+    __table_args__ = (UniqueConstraint("user_id", "account_id"),)
 
 
 class BrokerConnection(Base):

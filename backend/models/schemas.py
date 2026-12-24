@@ -48,6 +48,9 @@ class BrokerConnectResponse(BaseModel):
 class AccountSummary(BaseModel):
     id: str
     name: str
+    raw_name: Optional[str] = None
+    display_name: Optional[str] = None
+    is_hidden: bool = False
     number: str
     institution_name: str
     broker_name: str
@@ -57,6 +60,18 @@ class AccountSummary(BaseModel):
     connection_type: str = "read"
     tradable: bool = False
     disabled: bool = False
+
+
+class AccountPreferenceUpdate(BaseModel):
+    display_name: Optional[str] = None
+    is_hidden: Optional[bool] = None
+
+
+class AccountPreferenceOut(BaseModel):
+    account_id: str
+    display_name: Optional[str] = None
+    is_hidden: bool = False
+    updated_at: Optional[datetime] = None
 
 
 # --- Position ---

@@ -35,6 +35,11 @@ from models.orm_models import (
     TickerFundamentals,
     TickerMarketData,
 )
+from services.account_prefs_service import (
+    get_hidden_account_ids,
+    get_preferences_map,
+    resolve_display_name,
+)
 from services.activity_service import query_trade_stats
 from services.brokers import broker_manager
 from services.signals_service import compute_signals
@@ -156,12 +161,15 @@ def build_dashboard_snapshot(db: Session, user: AppUser) -> dict[str, Any]:
     updated_at = _local_now_str()
     market_status = "Open" if _is_market_open_now() else "Closed"
 
+    # --- Account Preferences (visibility & custom display names) ---
+    acct_prefs = get_preferences_map(user.id, db)
+    hidden_account_ids = get_hidden_account_ids(user.id, db, prefs=acct_prefs)
+
     # --- Load Positions & Enrichment ---
-    cache_rows = (
-        db.query(PositionCache)
-        .filter(PositionCache.user_id == user.id)
-        .all()
-    )
+    pos_q = db.query(PositionCache).filter(PositionCache.user_id == user.id)
+    if hidden_account_ids:
+        pos_q = pos_q.filter(PositionCache.account_id.notin_(hidden_account_ids))
+    cache_rows = pos_q.all()
     tickers = {r.ticker for r in cache_rows if r.asset_type != "cash"}
 
     market_map = (
@@ -189,16 +197,18 @@ def build_dashboard_snapshot(db: Session, user: AppUser) -> dict[str, Any]:
 
     trade_stats = query_trade_stats(user.id, 5, db)
 
-    # Active account IDs from positions_cache (plus broker_manager if available)
+    # Active account IDs from positions_cache (plus broker_manager if available), excluding hidden
     active_account_ids: set[str] = {r.account_id for r in cache_rows}
     broker_by_account: dict[str, str] = {}
     try:
         for acct in broker_manager.get_accounts(user):
-            active_account_ids.add(acct["id"])
-            broker_by_account[acct["id"]] = _normalize_broker(
+            aid = acct["id"]
+            broker_by_account[aid] = _normalize_broker(
                 acct.get("broker_name") or acct.get("institution_name"),
                 acct.get("name", ""),
             )
+            if aid not in hidden_account_ids:
+                active_account_ids.add(aid)
     except Exception as exc:
         log.warning("sheets_export: broker_manager.get_accounts warning: %s", exc)
 
@@ -272,7 +282,7 @@ def build_dashboard_snapshot(db: Session, user: AppUser) -> dict[str, Any]:
                 "asset_type": (row.asset_type or "stock").upper(),
                 "broker": broker_name,
                 "account_id": row.account_id,
-                "account": row.account_name,
+                "account": resolve_display_name(row.account_id, row.account_name, acct_prefs),
                 "group": group_name,
                 "units": units,
                 "price": price,
@@ -346,6 +356,8 @@ def build_dashboard_snapshot(db: Session, user: AppUser) -> dict[str, Any]:
             AccountActivity.ticker.isnot(None),
         )
     )
+    if hidden_account_ids:
+        orders_q = orders_q.filter(AccountActivity.account_id.notin_(hidden_account_ids))
     if active_account_ids:
         orders_q = orders_q.filter(AccountActivity.account_id.in_(active_account_ids))
     raw_orders = (
@@ -361,8 +373,9 @@ def build_dashboard_snapshot(db: Session, user: AppUser) -> dict[str, Any]:
         total_val = round(qty * px, 2) if (qty and px is not None) else (
             round(abs(float(o.amount)), 2) if o.amount is not None else None
         )
-        acct_name = o.account_name or o.account_id
-        broker_name = broker_by_account.get(o.account_id) or _normalize_broker(None, acct_name)
+        raw_acct_name = o.account_name or o.account_id
+        broker_name = broker_by_account.get(o.account_id) or _normalize_broker(None, raw_acct_name)
+        acct_name = resolve_display_name(o.account_id, raw_acct_name, acct_prefs)
         orders_rows.append(
             {
                 "date": _fmt_dt(o.trade_date),
@@ -389,13 +402,17 @@ def build_dashboard_snapshot(db: Session, user: AppUser) -> dict[str, Any]:
             state_raw = (s.get("state") or "").lower()
             if state_raw == "canceled":
                 continue
+            sched_acct_id = s.get("account_id") or ""
+            if sched_acct_id in hidden_account_ids:
+                continue
+            raw_sched_acct_name = s.get("account_name") or sched_acct_id
             ticker = (s.get("ticker") or "").upper()
             recurring_rows.append(
                 {
                     "ticker": ticker,
                     "state": _STATE_LABELS.get(state_raw, state_raw.title() or "Unknown"),
-                    "broker": _normalize_broker(s.get("broker_name"), s.get("account_name", "")),
-                    "account": s.get("account_name") or s.get("account_id") or "",
+                    "broker": _normalize_broker(s.get("broker_name"), raw_sched_acct_name),
+                    "account": resolve_display_name(sched_acct_id, raw_sched_acct_name, acct_prefs),
                     "group": group_by_ticker.get(ticker, "Ungrouped"),
                     "frequency": _FREQ_LABELS.get((s.get("frequency") or "").lower(), (s.get("frequency") or "").title()),
                     "amount": float(s.get("amount") or 0.0),
