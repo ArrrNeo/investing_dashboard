@@ -832,11 +832,15 @@ class RobinhoodDirectProvider(BrokerProvider):
         auth_header = SESSION.headers.get("Authorization")
         if not auth_header:
             raise RuntimeError("Missing Robinhood Authorization session token.")
-        return {
+        headers = {
             "Authorization": auth_header,
             "Accept": "application/json",
             "Content-Type": "application/json",
         }
+        api_version = SESSION.headers.get("X-Robinhood-API-Version")
+        if api_version:
+            headers["X-Robinhood-API-Version"] = api_version
+        return headers
 
     @staticmethod
     def _parse_money(val: Any) -> float:
@@ -857,8 +861,9 @@ class RobinhoodDirectProvider(BrokerProvider):
             acct_name = _ACCOUNT_TYPE_LABELS.get(raw_type, f"Robinhood ...{acc_num[-4:]}" if acc_num else "Robinhood")
 
         target = raw.get("investment_target") or {}
-        ticker = (target.get("instrument_symbol") or "").upper()
-        inst_id = target.get("instrument_id")
+        asset = raw.get("investment_asset") or {}
+        ticker = (target.get("instrument_symbol") or asset.get("asset_symbol") or "").upper()
+        inst_id = target.get("instrument_id") or asset.get("asset_id")
 
         qty_raw = raw.get("total_purchased_quantity")
         return {
@@ -896,6 +901,8 @@ class RobinhoodDirectProvider(BrokerProvider):
             for item in items:
                 if isinstance(item, dict):
                     norm = self._normalize_recurring(item, directory)
+                    if norm["state"] in ("deleted", "canceled", "cancelled"):
+                        continue
                     if account_id and account_id.upper() != "ALL" and norm["account_id"] != account_id:
                         continue
                     all_rows.append(norm)
@@ -913,6 +920,25 @@ class RobinhoodDirectProvider(BrokerProvider):
                 return str(inst["id"])
         raise ValueError(f"Could not find Robinhood instrument ID for ticker '{sym}'.")
 
+    def _resolve_next_investment_date(self, frequency: str, start_date: str | None, headers: dict[str, str]) -> str:
+        if start_date:
+            return start_date
+        today_str = date.today().isoformat()
+        try:
+            resp = requests.get(
+                "https://bonfire.robinhood.com/recurring_schedules/equity/next_investment_date/",
+                params={"frequency": frequency.lower(), "start_date": today_str},
+                headers=headers,
+                timeout=10,
+            )
+            if resp.ok:
+                nxt = (resp.json() or {}).get("next_investment_date")
+                if nxt:
+                    return str(nxt)
+        except Exception:
+            pass
+        return today_str
+
     def create_recurring_schedule(
         self,
         account_id: str,
@@ -925,18 +951,25 @@ class RobinhoodDirectProvider(BrokerProvider):
         headers = self._bonfire_headers()
         acc_num = self._extract_account_number(account_id)
         sym = symbol.upper()
+        freq = frequency.lower()
         inst_id = self._resolve_instrument_id_by_symbol(sym)
+        resolved_start_date = self._resolve_next_investment_date(freq, start_date, headers)
         payload: dict[str, Any] = {
-            "ref_id": str(uuid.uuid4()),
+            "account_number": acc_num,
+            "ach_relationship_id": None,
             "amount": {"amount": f"{float(amount):.2f}", "currency_code": "USD"},
-            "frequency": frequency.lower(),
-            "start_date": start_date or date.today().isoformat(),
-            "investment_target": {
-                "instrument_id": inst_id,
-                "instrument_symbol": sym,
-                "target_type": "instrument",
+            "direct_deposit_relationship_id": None,
+            "frequency": freq,
+            "investment_asset": {
+                "asset_id": inst_id,
+                "asset_symbol": sym,
+                "asset_type": "equity",
             },
+            "is_backup_ach_enabled": False,
+            "percentage_of_direct_deposit": None,
+            "ref_id": str(uuid.uuid4()),
             "source_of_funds": source_of_funds.lower(),
+            "start_date": resolved_start_date,
         }
         url = f"https://bonfire.robinhood.com/recurring_schedules/?account_number={acc_num}"
         resp = requests.post(url, headers=headers, json=payload, timeout=15)
@@ -975,10 +1008,9 @@ class RobinhoodDirectProvider(BrokerProvider):
     def delete_recurring_schedule(self, schedule_id: str) -> Any:
         headers = self._bonfire_headers()
         url = f"https://bonfire.robinhood.com/recurring_schedules/{schedule_id}/"
-        resp = requests.delete(url, headers=headers, timeout=15)
-        if resp.status_code == 405:
-            # Fallback if Robinhood requires state=canceled via PATCH instead of DELETE
-            resp = requests.patch(url, headers=headers, json={"state": "canceled"}, timeout=15)
+        # Robinhood Bonfire cancels/deletes recurring schedules via PATCH with state="deleted"
+        # (sending HTTP DELETE to this endpoint returns 500 Internal Server Error).
+        resp = requests.patch(url, headers=headers, json={"state": "deleted"}, timeout=15)
         if not resp.ok:
             raise RuntimeError(f"Robinhood delete recurring buy failed ({resp.status_code}): {resp.text[:400]}")
         return resp.json() if resp.text else {"deleted": True, "id": schedule_id}

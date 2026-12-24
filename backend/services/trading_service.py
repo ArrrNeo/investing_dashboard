@@ -1388,7 +1388,7 @@ def delete_recurring_schedule(
         order_type="recurring",
         dry_run=False,
         broker_order_id=schedule_id,
-        status="canceled",
+        status="deleted",
         message=f"Deleted live recurring schedule {schedule_id}.",
         raw_response=raw,
     )
