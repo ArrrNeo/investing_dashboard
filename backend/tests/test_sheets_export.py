@@ -105,6 +105,7 @@ def _sample_snapshot() -> dict:
                 "ni_growth_pct": 70.0,
                 "price": 150.0,
                 "drawdown_pct": -18.0,
+                "range_52w_pct": 85.7,
                 "rsi": 32.5,
                 "vs_recent_buy_pct": -5.0,
                 "weight_pct": 75.0,
@@ -215,8 +216,21 @@ def test_build_all_sheet_tables_structure_and_formulas():
 
     # Signals tab
     s_rows = tables["Signals"]
+    assert s_rows[5][14] == "52W Pos %"
     assert s_rows[6][2] == "Value Dislocation"
     assert s_rows[6][10] == 0.65
+    assert s_rows[6][14] == 0.857
+
+    # Signals Guide tab
+    g_rows = tables["Signals Guide"]
+    assert g_rows[0][0] == "Signals & Metrics Reference Guide"
+    assert set(meta["guide_sections"].keys()) == {
+        "classifications",
+        "buy_score",
+        "trim_score",
+        "formulas",
+        "verification",
+    }
 
     # Orders tab
     o_rows = tables["Orders"]

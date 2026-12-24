@@ -42,7 +42,7 @@ from services.trading_service import _infer_broker_from_name
 
 log = logging.getLogger("sheets_export")
 
-TAB_ORDER = ["Overview", "Portfolio", "Signals", "Orders", "Recurring"]
+TAB_ORDER = ["Overview", "Portfolio", "Signals", "Orders", "Recurring", "Signals Guide"]
 
 _SIGNAL_LABELS = {
     "dislocation": "Value Dislocation",
@@ -320,6 +320,7 @@ def build_dashboard_snapshot(db: Session, user: AppUser) -> dict[str, Any]:
                 "ni_growth_pct": item.ni_growth_pct,
                 "price": item.price,
                 "drawdown_pct": item.drawdown_pct,
+                "range_52w_pct": item.range_52w_pct,
                 "rsi": item.rsi,
                 "vs_recent_buy_pct": item.vs_recent_buy_pct,
                 "weight_pct": item.portfolio_weight_pct,
@@ -645,7 +646,7 @@ def build_signals_table(snap: dict[str, Any]) -> tuple[list[list[Any]], int]:
             _num(meta["total_portfolio_value"], 2),
         ],
         [
-            "Guide: Value Dislocation = Improving YoY financials + Val %ile <= 30 + >=15% off 52W high | Val %ile: 0 = cheapest, 100 = richest vs own 2Y history",
+            "Guide: Value Dislocation = Improving YoY financials + Val %ile <= 30 + >=15% off 52W high | See 'Signals Guide' tab for exact formulas, point weights & verification steps",
         ],
         [],
         [
@@ -663,6 +664,7 @@ def build_signals_table(snap: dict[str, Any]) -> tuple[list[list[Any]], int]:
             "NI YoY %",
             "Price",
             "52W DD %",
+            "52W Pos %",
             "RSI (14)",
             "vs Recent Buy %",
             "Weight %",
@@ -691,6 +693,7 @@ def build_signals_table(snap: dict[str, Any]) -> tuple[list[list[Any]], int]:
                 _pct_decimal(it["ni_growth_pct"]),
                 _num(it["price"], 2),
                 _pct_decimal(it["drawdown_pct"]),
+                _pct_decimal(it.get("range_52w_pct")),
                 _num(it["rsi"], 1),
                 _pct_decimal(it["vs_recent_buy_pct"]),
                 _pct_decimal(it["weight_pct"]),
@@ -990,12 +993,282 @@ def build_overview_table(
     return rows, sections
 
 
+def build_signals_guide_table(
+    snap: dict[str, Any],
+) -> tuple[list[list[Any]], dict[str, tuple[int, int]]]:
+    """Build the 'Signals Guide' reference tab mirroring the web Signals & Metrics Reference Guide.
+    Returns (rows, section_bounds) where section_bounds maps section names to (header_row_1idx, end_row_1idx).
+    """
+    sections: dict[str, tuple[int, int]] = {}
+    lookback = snap["signals_meta"].get("lookback_days", 730)
+
+    rows: list[list[Any]] = [
+        [
+            "Signals & Metrics Reference Guide",
+            "",
+            "Last Synced",
+            snap["updated_at"],
+            f"Valuation Window: {lookback} days (2Y default)",
+        ],
+        [
+            "Exact classification priority, scoring weights, formulas, edge cases, and manual verification steps used by the Signals tab.",
+        ],
+        [],
+    ]
+
+    # --- Section 1: Signal Classifications (Priority Waterfall) ---
+    rows.append(["1. Signal Classifications (Evaluated in Strict Priority Order — First Match Wins)"])
+    s1_hdr = len(rows) + 1
+    rows.append(["Priority", "Signal Badge", "Exact Qualification Rule", "Guards / Notes", "Included in KPI Card"])
+    rows.extend(
+        [
+            [
+                "#1",
+                "Value Dislocation",
+                "ALL 3 required (non-null): (1) Improving Financials: Rev YoY >= +10% OR TTM NI YoY >= +10%; (2) Blended Val %ile <= 30.0; (3) 52W DD <= -15.0%",
+                "Evaluated independently of Buy/Trim scores. Tickers without >= 20 valid valuation history days (e.g. ETFs) cannot trigger Value Dislocation.",
+                "Value Dislocations AND Accumulate / Buy Zones",
+            ],
+            [
+                "#2",
+                "Accumulate",
+                "ALL 3 required: (1) Buy Score >= 52; (2) Buy Score >= Trim Score + 12; (3) Not technically stretched",
+                "Anti-chase guard blocks Accumulate when RSI >= 65.0 AND 52W DD > -8.0% (strictly within 8% of 52W high). If blocked, falls through to Priority #3.",
+                "Accumulate / Buy Zones",
+            ],
+            [
+                "#3",
+                "Trim Candidate",
+                "BOTH required: (1) Trim Score >= 45; (2) Trim Score >= Buy Score + 10",
+                "Flags positions stretched on historic valuation, momentum/RSI, 52W range, portfolio concentration, large gains, or shrinking fundamentals.",
+                "Trim Candidates",
+            ],
+            [
+                "#4 (Default)",
+                "Hold / Neutral",
+                "Fallback when none of #1-#3 match",
+                "Covers balanced/mixed setups, narrow Buy vs Trim spreads, or high Buy scores blocked by the anti-chase guard.",
+                "Hold / Neutral",
+            ],
+        ]
+    )
+    sections["classifications"] = (s1_hdr, len(rows))
+    rows.append([])
+
+    # --- Section 2: Buy / Accumulate Score Breakdown ---
+    rows.append(["2. Buy / Accumulate Score Point Breakdown (Raw Max 108 -> Capped at 100)"])
+    s2_hdr = len(rows) + 1
+    rows.append(["Factor", "Signals Tab Column", "Tier Conditions (Mutually Exclusive Within Row)", "Points", "Stacking & Key Drivers Notes"])
+    rows.extend(
+        [
+            [
+                "Historic Val %ile",
+                "Val %ile (Col F)",
+                "<= 20.0  |  <= 35.0  |  <= 48.0*",
+                "+35  |  +24  |  +10",
+                "Highest matching tier only. *<= 48.0 (+10) is a silent tier (adds points without a Key Drivers badge).",
+            ],
+            [
+                "Revenue YoY %",
+                "Rev YoY % (Col K)",
+                ">= +25.0%  |  >= +10.0%",
+                "+20  |  +14",
+                "Prefers ticker_fundamentals.revenue_growth; falls back to valuation_history TTM YoY.",
+            ],
+            [
+                "Net Income YoY %",
+                "NI YoY % (Col L)",
+                ">= +15.0%",
+                "+8",
+                "Stacks additively with Revenue YoY (max fundamental Buy points = 20 + 8 = 28).",
+            ],
+            [
+                "52W Drawdown",
+                "52W DD % (Col N)",
+                "<= -30.0%  |  <= -20.0%  |  <= -12.0%",
+                "+20  |  +15  |  +8",
+                "Highest matching tier only. Formula: (Price - 52W High) / 52W High * 100.",
+            ],
+            [
+                "RSI (14-day)",
+                "RSI (14) (Col P)",
+                "<= 35.0 (oversold)  |  <= 45.0 (cool)",
+                "+18  |  +9",
+                "14-day Wilder RSI on daily closes. Missing/blank RSI adds 0 points.",
+            ],
+            [
+                "Discount Anchor",
+                "vs Recent Buy % (Col Q) / Unrealized P&L % (Col T)",
+                "<= -10.0% vs last 5 buys  |  ELSE (avg_cost > 0 & P&L <= -10.0%)*",
+                "+7  |  +5",
+                "Mutually exclusive if/elif (max +7). *Cost-basis fallback (+5) is a silent tier.",
+            ],
+        ]
+    )
+    sections["buy_score"] = (s2_hdr, len(rows))
+    rows.append([])
+
+    # --- Section 3: Trim Score Breakdown ---
+    rows.append(["3. Trim Score Point Breakdown (Raw Max 123 -> Capped at 100)"])
+    s3_hdr = len(rows) + 1
+    rows.append(["Factor", "Signals Tab Column", "Tier Conditions (Mutually Exclusive Within Row)", "Points", "Stacking & Key Drivers Notes"])
+    rows.extend(
+        [
+            [
+                "Historic Val %ile",
+                "Val %ile (Col F)",
+                ">= 85.0  |  >= 75.0  |  >= 65.0*",
+                "+35  |  +24  |  +12",
+                "Highest matching tier only. *>= 65.0 (+12) is a silent tier (adds points without a Key Drivers badge).",
+            ],
+            [
+                "RSI (14-day)",
+                "RSI (14) (Col P)",
+                ">= 75.0 (overbought)  |  >= 65.0 (stretched)",
+                "+24  |  +14",
+                "14-day Wilder RSI on daily closes.",
+            ],
+            [
+                "52W Range Position",
+                "52W Pos % (Col O)",
+                ">= 92.0%  |  >= 85.0% of 52W range",
+                "+18  |  +10",
+                "Formula: clamp(0, 100, (Price - 52W Low) / (52W High - 52W Low) * 100). Distinct from 52W DD %.",
+            ],
+            [
+                "Portfolio Weight",
+                "Weight % (Col R)",
+                ">= 12.0%  |  >= 8.0% of total portfolio",
+                "+16  |  +10",
+                "Consolidated Market Value / Total Portfolio Value (including Cash, Options, Crypto).",
+            ],
+            [
+                "Unrealized Gain",
+                "Unrealized P&L % (Col T)",
+                ">= +100.0%  |  >= +50.0%*",
+                "+10  |  +5",
+                "Highest matching tier only. *>= +50.0% (+5) is a silent tier.",
+            ],
+            [
+                "Revenue YoY %",
+                "Rev YoY % (Col K)",
+                "< -5.0% (strictly less than -5%)",
+                "+12",
+                "Shrinking revenue adds trim bias.",
+            ],
+            [
+                "Net Income YoY %",
+                "NI YoY % (Col L)",
+                "<= -15.0%",
+                "+8",
+                "Stacks additively with shrinking Revenue YoY (max fundamental Trim points = 12 + 8 = 20).",
+            ],
+        ]
+    )
+    sections["trim_score"] = (s3_hdr, len(rows))
+    rows.append([])
+
+    # --- Section 4: Exact Formulas, Data Sources & Edge Cases ---
+    rows.append(["4. Exact Formulas, Data Sources & Edge Cases"])
+    s4_hdr = len(rows) + 1
+    rows.append(["Topic / Metric", "Formula / Definition", "Data Source & Filtering", "Edge Cases & Defaults", "Verification Impact"])
+    rows.extend(
+        [
+            [
+                "Universe & Consolidation",
+                "Equity, ETF, and ADR rows consolidated by ticker across accounts",
+                "positions_cache + live yfinance market_price when > 0",
+                "Cash, Options, and Crypto are excluded from Signal rows, but INCLUDED in the Weight % denominator.",
+                "Shares & Market Value sum across accounts; Cost Basis is share-weighted average.",
+            ],
+            [
+                "Historic Val %ile",
+                "Percentile = (days_lower + 0.5 * days_equal) / total_days * 100; Val %ile = avg(PE %ile, PS %ile)",
+                "valuation_history over lookback window (1Y=365d, 2Y=730d default/Sheets, All=1,825d). Current P/E & P/S prefer ticker_fundamentals, else latest history.",
+                "Excludes values <= 0 or >= 500. Requires >= 20 valid days per metric. If only one metric qualifies, Val %ile equals that single percentile.",
+                "0 = cheapest day in window, 50 = median, 100 = richest day. ETFs / recent IPOs show blank (0 pts, cannot trigger Dislocation).",
+            ],
+            [
+                "TTM Rev & NI YoY %",
+                "(latest_ttm - prior_ttm) / |prior_ttm| * 100",
+                "Rev prefers ticker_fundamentals.revenue_growth, else valuation_history. NI uses valuation_history ttm_ni vs first row >= 365d prior.",
+                "If prior_ttm < 0 and latest_ttm > 0 (turned profitable), returns +100.0%. If prior_ttm < 0 and latest_ttm <= 0 (or prior == 0), returns blank.",
+                "Missing growth metrics add 0 points and do not fail other scoring factors.",
+            ],
+            [
+                "52W DD % vs 52W Pos %",
+                "52W DD = (Price - 52W High) / 52W High * 100; 52W Pos = clamp(0, 100, (Price - 52W Low) / (52W High - 52W Low) * 100)",
+                "ticker_market_data (yfinance 52-week high/low and live market price)",
+                "52W DD is used by Dislocation, Buy Score, and Anti-chase guard; 52W Pos is used by Trim Score.",
+                "Check Col N (52W DD %) for Buy/Dislocation and Col O (52W Pos %) for Trim.",
+            ],
+            [
+                "vs Recent Buy %",
+                "(Price - Avg_Last_5_Buys) / Avg_Last_5_Buys * 100",
+                "Last 5 BUY executions in account_activities (share-weighted average fill price)",
+                "Negative means current price is cheaper than your last 5 buys. If absent or > -10%, Buy Score falls back to Unrealized P&L <= -10% (+5).",
+                "Never stacks +7 and +5 together.",
+            ],
+            [
+                "Key Drivers & Sorting",
+                "Sorted by: Signal Priority -> max(Buy, Trim) desc -> Market Value desc",
+                "Top 4 reasons shown for Dislocation/Accumulate/Trim; up to 2 Buy + 2 Trim (max 3) for Hold",
+                "4 silent middle tiers add points without printing a Key Drivers badge (see * notes in Sections 2 & 3).",
+                "Always verify scores from the metric columns, not solely from Key Drivers text.",
+            ],
+        ]
+    )
+    sections["formulas"] = (s4_hdr, len(rows))
+    rows.append([])
+
+    # --- Section 5: Step-by-Step Verification Checklist & Worked Example ---
+    rows.append(["5. How to Verify Any Row on the Signals Tab (Step-by-Step & Worked Example)"])
+    s5_hdr = len(rows) + 1
+    rows.append(["Step", "Action", "Worked Example Input / Calculation", "Result", "Notes"])
+    rows.extend(
+        [
+            [
+                "Step 1",
+                "Sum Buy Score (6 rows in Section 2), cap at 100",
+                "Val %ile 18 (+35) + Rev +28% (+20) + NI +22% (+8) + 52W DD -22% (+15) + RSI 34 (+18) + vs Buys -12% (+7)",
+                "Raw 103 -> Buy Score = 100",
+                "Remember missing/blank metrics add 0; only highest tier per row counts.",
+            ],
+            [
+                "Step 2",
+                "Sum Trim Score (7 rows in Section 3), cap at 100",
+                "Val %ile 18 (0) + RSI 34 (0) + 52W Pos 40% (0) + Weight 4% (0) + P&L +12% (0) + Rev +28% (0) + NI +22% (0)",
+                "Trim Score = 0",
+                "Check Col O (52W Pos %), Col R (Weight %), and Col T (Unrealized P&L %).",
+            ],
+            [
+                "Step 3",
+                "Evaluate Priority Waterfall (#1 -> #2 -> #3 -> #4)",
+                "Check #1 Dislocation: Improving financials (Rev +28% >= 10%)? YES. Val %ile 18 <= 30? YES. 52W DD -22% <= -15%? YES.",
+                "Signal = Value Dislocation",
+                "Because #1 matched, stop here. Counted in both 'Value Dislocations' and 'Accumulate / Buy Zones' KPIs.",
+            ],
+            [
+                "Step 4",
+                "If #1 fails, check #2 Accumulate, then #3 Trim, else #4 Hold",
+                "Example alternate: Buy 60, Trim 20, RSI 68, 52W DD -5% -> Anti-chase blocks #2 (RSI >= 65 & DD > -8%); #3 fails (Trim 20 < 45).",
+                "Signal = Hold / Neutral",
+                "Explains why a fast-growing stock near its 52W high with high RSI lands in Hold instead of Accumulate.",
+            ],
+        ]
+    )
+    sections["verification"] = (s5_hdr, len(rows))
+
+    return rows, sections
+
+
 def build_all_sheet_tables(snap: dict[str, Any]) -> tuple[dict[str, list[list[Any]]], dict[str, Any]]:
     portfolio_rows, p_end = build_portfolio_table(snap)
     signals_rows, s_end = build_signals_table(snap)
     orders_rows, o_end = build_orders_table(snap)
     recurring_rows, r_end = build_recurring_table(snap)
     overview_rows, ov_sections = build_overview_table(snap, p_end=p_end, s_end=s_end)
+    guide_rows, guide_sections = build_signals_guide_table(snap)
 
     tables = {
         "Overview": overview_rows,
@@ -1003,6 +1276,7 @@ def build_all_sheet_tables(snap: dict[str, Any]) -> tuple[dict[str, list[list[An
         "Signals": signals_rows,
         "Orders": orders_rows,
         "Recurring": recurring_rows,
+        "Signals Guide": guide_rows,
     }
     meta = {
         "p_end": p_end,
@@ -1010,6 +1284,7 @@ def build_all_sheet_tables(snap: dict[str, Any]) -> tuple[dict[str, list[list[An
         "o_end": o_end,
         "r_end": r_end,
         "ov_sections": ov_sections,
+        "guide_sections": guide_sections,
     }
     return tables, meta
 
@@ -1381,7 +1656,7 @@ def _build_formatting_requests(
     # --- Signals Tab ---
     s_sid = ws_map["Signals"].id
     s_end = meta["s_end"]
-    _style_tabular("Signals", 22, s_end, freeze_cols=1)
+    _style_tabular("Signals", 23, s_end, freeze_cols=1)
     reqs.extend(
         [
             _fmt_num(s_sid, 2, 3, 0, 5, "NUMBER", INT_FMT),
@@ -1393,11 +1668,12 @@ def _build_formatting_requests(
             _fmt_num(s_sid, 6, s_end, 10, 12, "PERCENT", PCT_SIGNED), # Rev/NI YoY %
             _fmt_num(s_sid, 6, s_end, 12, 13, "CURRENCY", USD),       # Price
             _fmt_num(s_sid, 6, s_end, 13, 14, "PERCENT", PCT_SIGNED), # 52W DD %
-            _fmt_num(s_sid, 6, s_end, 14, 15, "NUMBER", DEC1),        # RSI
-            _fmt_num(s_sid, 6, s_end, 15, 16, "PERCENT", PCT_SIGNED), # vs Recent Buy %
-            _fmt_num(s_sid, 6, s_end, 16, 17, "PERCENT", PCT_PLAIN),  # Weight %
-            _fmt_num(s_sid, 6, s_end, 17, 18, "CURRENCY", USD),       # Market Value
-            _fmt_num(s_sid, 6, s_end, 18, 19, "PERCENT", PCT_SIGNED), # Unrealized P&L %
+            _fmt_num(s_sid, 6, s_end, 14, 15, "PERCENT", PCT_PLAIN),  # 52W Pos %
+            _fmt_num(s_sid, 6, s_end, 15, 16, "NUMBER", DEC1),        # RSI
+            _fmt_num(s_sid, 6, s_end, 16, 17, "PERCENT", PCT_SIGNED), # vs Recent Buy %
+            _fmt_num(s_sid, 6, s_end, 17, 18, "PERCENT", PCT_PLAIN),  # Weight %
+            _fmt_num(s_sid, 6, s_end, 18, 19, "CURRENCY", USD),       # Market Value
+            _fmt_num(s_sid, 6, s_end, 19, 20, "PERCENT", PCT_SIGNED), # Unrealized P&L %
             _style_range(s_sid, 6, s_end, 0, 1, bold=True),
             # Signal badge colors (Col C)
             _cf_rule(s_sid, 6, s_end, 2, 3, "TEXT_EQ", ["Value Dislocation"], bg=C_TEAL_BG, fg=C_TEAL_FG, bold=True),
@@ -1408,19 +1684,19 @@ def _build_formatting_requests(
             _cf_rule(s_sid, 6, s_end, 5, 6, "NUMBER_LESS_THAN_EQ", ["25"], bg=C_GREEN_BG, fg=C_GREEN_FG, bold=True),
             _cf_rule(s_sid, 6, s_end, 5, 6, "NUMBER_GREATER_THAN_EQ", ["75"], bg=C_RED_BG, fg=C_RED_FG, bold=True),
             # RSI oversold / overbought
-            _cf_rule(s_sid, 6, s_end, 14, 15, "NUMBER_LESS_THAN_EQ", ["35"], bg=C_GREEN_BG, fg=C_GREEN_FG, bold=True),
-            _cf_rule(s_sid, 6, s_end, 14, 15, "NUMBER_GREATER_THAN_EQ", ["70"], bg=C_RED_BG, fg=C_RED_FG, bold=True),
+            _cf_rule(s_sid, 6, s_end, 15, 16, "NUMBER_LESS_THAN_EQ", ["35"], bg=C_GREEN_BG, fg=C_GREEN_FG, bold=True),
+            _cf_rule(s_sid, 6, s_end, 15, 16, "NUMBER_GREATER_THAN_EQ", ["70"], bg=C_RED_BG, fg=C_RED_FG, bold=True),
             # P&L % green/red
-            _cf_rule(s_sid, 6, s_end, 18, 19, "NUMBER_GREATER", ["0"], fg=C_GREEN_FG),
-            _cf_rule(s_sid, 6, s_end, 18, 19, "NUMBER_LESS", ["0"], fg=C_RED_FG),
+            _cf_rule(s_sid, 6, s_end, 19, 20, "NUMBER_GREATER", ["0"], fg=C_GREEN_FG),
+            _cf_rule(s_sid, 6, s_end, 19, 20, "NUMBER_LESS", ["0"], fg=C_RED_FG),
             # Column widths
             _col_width(s_sid, 0, 1, 85),
             _col_width(s_sid, 1, 2, 200),
             _col_width(s_sid, 2, 3, 140),
-            _col_width(s_sid, 3, 19, 92),
-            _col_width(s_sid, 19, 20, 190),
-            _col_width(s_sid, 20, 21, 130),
-            _col_width(s_sid, 21, 22, 320),
+            _col_width(s_sid, 3, 20, 92),
+            _col_width(s_sid, 20, 21, 190),
+            _col_width(s_sid, 21, 22, 130),
+            _col_width(s_sid, 22, 23, 320),
         ]
     )
 
@@ -1546,6 +1822,56 @@ def _build_formatting_requests(
             elif sec_name == "net_worth":
                 reqs.append(_fmt_num(ov_sid, data_r0, data_r1, 1, 3, "CURRENCY", USD))
 
+    # --- Signals Guide Tab ---
+    g_sid = ws_map["Signals Guide"].id
+    g_rows = len(tables["Signals Guide"])
+    g_secs = meta["guide_sections"]
+    reqs.extend(
+        [
+            _style_range(g_sid, 0, 1, 0, 5, bg=C_TITLE_BG, fg=C_WHITE, bold=True, font_size=11),
+            _row_height(g_sid, 0, 1, 30),
+            _style_range(g_sid, 1, 2, 0, 5, bg=C_KPI_LBL_BG, fg=C_SLATE_TEXT, bold=False, font_size=9, wrap="WRAP"),
+            _row_height(g_sid, 1, 2, 24),
+            _style_range(g_sid, 2, max(g_rows, 3), 0, 5, bg=C_WHITE, fg=C_DARK_TEXT, bold=False, font_size=10, wrap="WRAP"),
+            {
+                "updateSheetProperties": {
+                    "properties": {
+                        "sheetId": g_sid,
+                        "gridProperties": {"frozenRowCount": 2, "frozenColumnCount": 0},
+                    },
+                    "fields": "gridProperties.frozenRowCount,gridProperties.frozenColumnCount",
+                }
+            },
+            _col_width(g_sid, 0, 1, 175),
+            _col_width(g_sid, 1, 2, 215),
+            _col_width(g_sid, 2, 3, 390),
+            _col_width(g_sid, 3, 4, 210),
+            _col_width(g_sid, 4, 5, 340),
+        ]
+    )
+    for sec_name, (hdr_1idx, end_1idx) in g_secs.items():
+        sec_title_r0 = hdr_1idx - 2
+        hdr_r0 = hdr_1idx - 1
+        data_r0 = hdr_1idx
+        data_r1 = end_1idx
+        reqs.append(_style_range(g_sid, sec_title_r0, sec_title_r0 + 1, 0, 5, bg=C_SEC_BG, fg=C_DARK_TEXT, bold=True, font_size=10))
+        reqs.append(_row_height(g_sid, sec_title_r0, sec_title_r0 + 1, 26))
+        reqs.append(_style_range(g_sid, hdr_r0, hdr_r0 + 1, 0, 5, bg=C_HDR_BG, fg=C_WHITE, bold=True, font_size=10))
+        reqs.append(_row_height(g_sid, hdr_r0, hdr_r0 + 1, 26))
+        if data_r1 > data_r0:
+            reqs.append(_style_range(g_sid, data_r0, data_r1, 0, 1, bold=True))
+            if sec_name == "classifications":
+                reqs.append(_cf_rule(g_sid, data_r0, data_r1, 1, 2, "TEXT_EQ", ["Value Dislocation"], bg=C_TEAL_BG, fg=C_TEAL_FG, bold=True))
+                reqs.append(_cf_rule(g_sid, data_r0, data_r1, 1, 2, "TEXT_EQ", ["Accumulate"], bg=C_GREEN_BG, fg=C_GREEN_FG, bold=True))
+                reqs.append(_cf_rule(g_sid, data_r0, data_r1, 1, 2, "TEXT_EQ", ["Trim Candidate"], bg=C_RED_BG, fg=C_RED_FG, bold=True))
+                reqs.append(_cf_rule(g_sid, data_r0, data_r1, 1, 2, "TEXT_EQ", ["Hold / Neutral"], bg=C_GRAY_BG, fg=C_GRAY_FG, bold=True))
+            elif sec_name == "buy_score":
+                reqs.append(_style_range(g_sid, data_r0, data_r1, 3, 4, fg=C_GREEN_FG, bold=True))
+            elif sec_name == "trim_score":
+                reqs.append(_style_range(g_sid, data_r0, data_r1, 3, 4, fg=C_RED_FG, bold=True))
+            elif sec_name == "verification":
+                reqs.append(_style_range(g_sid, data_r0, data_r1, 3, 4, bold=True))
+
     return reqs
 
 
@@ -1573,7 +1899,11 @@ def push_dashboard_to_sheets(snap: dict[str, Any]) -> dict[str, int]:
         max_cols = max((len(r) for r in data), default=1)
         ws = _get_or_create_worksheet(sh, tab, rows=len(data), cols=max_cols)
         ws.clear()
-        ws.update(values=data, range_name="A1", value_input_option="USER_ENTERED")
+        ws.update(
+            values=data,
+            range_name="A1",
+            value_input_option="RAW" if tab == "Signals Guide" else "USER_ENTERED",
+        )
         ws_map[tab] = ws
         ordered_ws.append(ws)
 
