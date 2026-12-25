@@ -393,11 +393,30 @@ def build_dashboard_snapshot(db: Session, user: AppUser) -> dict[str, Any]:
             }
         )
 
-    # --- Recurring Investment Schedules (Active & Paused) ---
+    # --- Recurring Investment Schedules (Active & Paused: Robinhood + Schwab software) ---
     recurring_rows: list[dict[str, Any]] = []
     recurring_status = "OK"
     try:
-        raw_scheds = broker_manager.get_recurring_schedules()
+        from services.recurring_scheduler_service import (
+            list_software_schedules,
+            schedule_row_to_dict,
+        )
+
+        raw_scheds: list[dict[str, Any]] = []
+        rh_err: str | None = None
+        try:
+            raw_scheds.extend(broker_manager.get_recurring_schedules())
+        except Exception as exc:
+            rh_err = str(exc)
+            log.warning("sheets_export: Robinhood recurring schedules fetch failed: %s", exc)
+
+        sw_rows = list_software_schedules(user.id, db)
+        for sw in sw_rows:
+            raw_scheds.append(schedule_row_to_dict(sw))
+
+        if rh_err and not raw_scheds:
+            raise RuntimeError(rh_err)
+
         for s in raw_scheds:
             state_raw = (s.get("state") or "").lower()
             if state_raw == "canceled":

@@ -43,6 +43,16 @@ from services.account_prefs_service import (
     resolve_display_name,
 )
 from services.brokers import broker_manager
+from services.recurring_scheduler_service import (
+    compute_initial_dates,
+    create_software_schedule,
+    delete_software_schedule,
+    get_software_schedule,
+    is_software_schedule_id,
+    list_software_schedules,
+    schedule_row_to_dict,
+    update_software_schedule,
+)
 from services.yfinance_service import yfinance_svc
 
 _ACCT_CACHE = CacheManager(Path(__file__).parent.parent / "cache" / "accounts")
@@ -1087,7 +1097,7 @@ def replace_order(
 
 
 # ---------------------------------------------------------------------------
-# Recurring Buys (Robinhood direct + Dry-Run & Audit Log guardrails)
+# Recurring Buys (Robinhood direct + Schwab software-scheduled + Guardrails)
 # ---------------------------------------------------------------------------
 
 VALID_RECURRING_FREQUENCIES = {"daily", "weekly", "biweekly", "monthly"}
@@ -1102,15 +1112,40 @@ def get_recurring_schedules(
     prefs = get_preferences_map(user.id, db)
     hidden_ids = get_hidden_account_ids(user.id, db, prefs=prefs)
     filter_all = not account_id or account_id.upper() == "ALL"
-    rows = broker_manager.get_recurring_schedules(account_id=account_id)
+
     out: list[RecurringSchedule] = []
-    for r in rows:
-        aid = r.get("account_id") or ""
-        if filter_all and aid in hidden_ids:
-            continue
-        item = dict(r)
-        item["account_name"] = resolve_display_name(aid, item.get("account_name") or aid, prefs)
-        out.append(RecurringSchedule(**item))
+
+    # 1. Robinhood direct schedules (unless explicitly filtered to a non-RH account)
+    if filter_all or (account_id and account_id.startswith("RH_")):
+        try:
+            rh_rows = broker_manager.get_recurring_schedules(account_id=account_id)
+        except Exception:
+            if not filter_all:
+                raise
+            rh_rows = []
+        for r in rh_rows:
+            aid = r.get("account_id") or ""
+            if filter_all and aid in hidden_ids:
+                continue
+            item = dict(r)
+            item["account_name"] = resolve_display_name(aid, item.get("account_name") or aid, prefs)
+            item.setdefault("execution_mode", "broker")
+            out.append(RecurringSchedule(**item))
+
+    # 2. Schwab software-managed schedules (unless explicitly filtered to a non-Schwab account)
+    if filter_all or (account_id and account_id.startswith("SCHWAB_")):
+        sw_rows = list_software_schedules(
+            user.id,
+            db,
+            account_id=None if filter_all else account_id,
+        )
+        for sw in sw_rows:
+            if filter_all and sw.account_id in hidden_ids:
+                continue
+            display_name = resolve_display_name(sw.account_id, sw.account_name, prefs)
+            out.append(RecurringSchedule(**schedule_row_to_dict(sw, account_name_override=display_name)))
+
+    out.sort(key=lambda s: (0 if s.state == "active" else 1, s.ticker, s.account_name))
     return out
 
 
@@ -1125,6 +1160,11 @@ def create_recurring_schedule(
     freq = (req.frequency or "daily").strip().lower()
     amt = round(float(req.amount or 0.0), 2)
 
+    is_rh = req.account_id.startswith("RH_")
+    is_schwab = req.account_id.startswith("SCHWAB_")
+    broker_label = "Schwab" if is_schwab else ("Robinhood" if is_rh else meta["broker_name"])
+    exec_mode = "software" if is_schwab else "broker"
+
     errors: list[str] = []
     if not sym or len(sym) > 12:
         errors.append("Valid equity ticker symbol is required.")
@@ -1136,8 +1176,16 @@ def create_recurring_schedule(
         errors.append(
             f"Recurring buy amount (${amt:,.2f}) exceeds Max Order Cap (${cfg.max_order_notional:,.2f})."
         )
-    if not req.account_id.startswith("RH_"):
-        errors.append("Recurring buys are currently supported on direct Robinhood accounts only.")
+    if not (is_rh or is_schwab):
+        errors.append("Recurring buys are supported on direct Robinhood and Charles Schwab accounts only.")
+
+    start_iso: str | None = req.start_date
+    next_iso: str | None = req.start_date
+    if is_schwab and not errors:
+        try:
+            start_iso, next_iso = compute_initial_dates(req.start_date)
+        except ValueError as e:
+            errors.append(str(e))
 
     if errors:
         reason = "; ".join(errors)
@@ -1145,7 +1193,7 @@ def create_recurring_schedule(
             db,
             user_id=user.id,
             action="REJECTED",
-            broker_name=meta["broker_name"],
+            broker_name=broker_label,
             account_id=req.account_id,
             account_name=meta["account_name"],
             symbol=sym,
@@ -1163,7 +1211,7 @@ def create_recurring_schedule(
         now_iso = _now().isoformat()
         sched = RecurringSchedule(
             id=sim_id,
-            broker_name="Robinhood",
+            broker_name=broker_label,
             account_id=req.account_id,
             account_name=meta["account_name"],
             ticker=sym,
@@ -1171,17 +1219,18 @@ def create_recurring_schedule(
             frequency=freq,
             amount=amt,
             source_of_funds=(req.source_of_funds or "buying_power").lower(),
-            start_date=req.start_date or _now().date().isoformat(),
-            next_investment_date=req.start_date or _now().date().isoformat(),
+            start_date=start_iso or _now().date().isoformat(),
+            next_investment_date=next_iso or _now().date().isoformat(),
             total_invested=0.0,
             updated_at=now_iso,
             dry_run=True,
+            execution_mode=exec_mode,
         )
         _log_audit(
             db,
             user_id=user.id,
             action="RECURRING_CREATE",
-            broker_name="Robinhood",
+            broker_name=broker_label,
             account_id=req.account_id,
             account_name=meta["account_name"],
             symbol=sym,
@@ -1191,7 +1240,44 @@ def create_recurring_schedule(
             dry_run=True,
             broker_order_id=sim_id,
             status="simulated",
-            message=f"Dry-Run: would create ${amt:.2f} {freq} recurring buy for {sym}.",
+            message=f"Dry-Run: would create ${amt:.2f} {freq} recurring buy for {sym} on {broker_label}.",
+            raw_response=sched.model_dump(),
+        )
+        return sched
+
+    if is_schwab:
+        raw_acct_name = meta.get("raw_account_name") or meta["account_name"]
+        row = create_software_schedule(
+            user_id=user.id,
+            account_id=req.account_id,
+            account_name=raw_acct_name,
+            broker_name="Schwab",
+            symbol=sym,
+            amount=amt,
+            frequency=freq,
+            start_date=req.start_date,
+            source_of_funds=req.source_of_funds or "buying_power",
+            db=db,
+        )
+        sched = RecurringSchedule(**schedule_row_to_dict(row, account_name_override=meta["account_name"]))
+        _log_audit(
+            db,
+            user_id=user.id,
+            action="RECURRING_CREATE",
+            broker_name="Schwab",
+            account_id=sched.account_id,
+            account_name=sched.account_name,
+            symbol=sched.ticker,
+            side="BUY",
+            order_type=f"recurring_{sched.frequency}",
+            estimated_notional=sched.amount,
+            dry_run=False,
+            broker_order_id=sched.id,
+            status=sched.state,
+            message=(
+                f"Created software-scheduled ${sched.amount:.2f} {sched.frequency} recurring buy "
+                f"for {sched.ticker} on Schwab (next buy: {sched.next_investment_date})."
+            ),
             raw_response=sched.model_dump(),
         )
         return sched
@@ -1269,9 +1355,16 @@ def update_recurring_schedule(
     if state is None and freq is None and amt is None:
         raise ValueError("Provide at least one field to update (state, amount, or frequency).")
 
-    acct_id = req.account_id or "RH"
+    sw_row = get_software_schedule(user.id, schedule_id, db)
+    is_schwab = bool(
+        sw_row is not None
+        or is_software_schedule_id(schedule_id)
+        or (req.account_id or "").startswith("SCHWAB_")
+    )
+    broker_label = "Schwab" if is_schwab else "Robinhood"
+    acct_id = (sw_row.account_id if sw_row else None) or req.account_id or ("SCHWAB" if is_schwab else "RH")
     meta = resolve_account_meta(user, acct_id, db)
-    sym = (req.symbol or "").upper() or None
+    sym = (req.symbol or (sw_row.ticker if sw_row else "") or "").upper() or None
 
     if cfg.dry_run_mode:
         changes = ", ".join(
@@ -1285,21 +1378,23 @@ def update_recurring_schedule(
         )
         sched = RecurringSchedule(
             id=schedule_id,
-            broker_name="Robinhood",
+            broker_name=broker_label,
             account_id=acct_id,
             account_name=meta["account_name"],
             ticker=sym or "N/A",
-            state=state or "active",
-            frequency=freq or "daily",
-            amount=amt or 0.0,
+            state=state or (sw_row.state if sw_row else "active"),
+            frequency=freq or (sw_row.frequency if sw_row else "daily"),
+            amount=amt if amt is not None else (float(sw_row.amount) if sw_row else 0.0),
+            next_investment_date=sw_row.next_investment_date if sw_row else None,
             updated_at=_now().isoformat(),
             dry_run=True,
+            execution_mode="software" if is_schwab else "broker",
         )
         _log_audit(
             db,
             user_id=user.id,
             action="RECURRING_UPDATE",
-            broker_name="Robinhood",
+            broker_name=broker_label,
             account_id=acct_id,
             account_name=meta["account_name"],
             symbol=sym,
@@ -1309,7 +1404,42 @@ def update_recurring_schedule(
             dry_run=True,
             broker_order_id=schedule_id,
             status="simulated",
-            message=f"Dry-Run: would update recurring schedule ({changes}).",
+            message=f"Dry-Run: would update {broker_label} recurring schedule ({changes}).",
+        )
+        return sched
+
+    if is_schwab:
+        if sw_row is None:
+            raise LookupError(f"Schwab recurring schedule '{schedule_id}' not found.")
+        updated = update_software_schedule(
+            sw_row,
+            db,
+            state=state,
+            amount=amt,
+            frequency=freq,
+        )
+        prefs = get_preferences_map(user.id, db)
+        display_name = resolve_display_name(updated.account_id, updated.account_name, prefs)
+        sched = RecurringSchedule(**schedule_row_to_dict(updated, account_name_override=display_name))
+        _log_audit(
+            db,
+            user_id=user.id,
+            action="RECURRING_UPDATE",
+            broker_name="Schwab",
+            account_id=sched.account_id,
+            account_name=sched.account_name,
+            symbol=sched.ticker,
+            side="BUY",
+            order_type=f"recurring_{sched.frequency}",
+            estimated_notional=sched.amount,
+            dry_run=False,
+            broker_order_id=sched.id,
+            status=sched.state,
+            message=(
+                f"Updated Schwab software recurring buy {sched.ticker} -> {sched.state} "
+                f"(${sched.amount:.2f} {sched.frequency})."
+            ),
+            raw_response=sched.model_dump(),
         )
         return sched
 
@@ -1368,16 +1498,23 @@ def delete_recurring_schedule(
     symbol: str | None = None,
 ) -> dict[str, Any]:
     cfg = get_or_create_settings(user.id, db)
-    acct_id = account_id or "RH"
+    sw_row = get_software_schedule(user.id, schedule_id, db)
+    is_schwab = bool(
+        sw_row is not None
+        or is_software_schedule_id(schedule_id)
+        or (account_id or "").startswith("SCHWAB_")
+    )
+    broker_label = "Schwab" if is_schwab else "Robinhood"
+    acct_id = (sw_row.account_id if sw_row else None) or account_id or ("SCHWAB" if is_schwab else "RH")
     meta = resolve_account_meta(user, acct_id, db)
-    sym = (symbol or "").upper() or None
+    sym = (symbol or (sw_row.ticker if sw_row else "") or "").upper() or None
 
     if cfg.dry_run_mode:
         _log_audit(
             db,
             user_id=user.id,
             action="RECURRING_DELETE",
-            broker_name="Robinhood",
+            broker_name=broker_label,
             account_id=acct_id,
             account_name=meta["account_name"],
             symbol=sym,
@@ -1386,9 +1523,31 @@ def delete_recurring_schedule(
             dry_run=True,
             broker_order_id=schedule_id,
             status="simulated",
-            message=f"Dry-Run: would delete recurring schedule {schedule_id}.",
+            message=f"Dry-Run: would delete {broker_label} recurring schedule {schedule_id}.",
         )
         return {"success": True, "id": schedule_id, "dry_run": True}
+
+    if is_schwab:
+        if sw_row is None or sw_row.state == "canceled":
+            raise LookupError(f"Schwab recurring schedule '{schedule_id}' not found.")
+        delete_software_schedule(sw_row, db)
+        _log_audit(
+            db,
+            user_id=user.id,
+            action="RECURRING_DELETE",
+            broker_name="Schwab",
+            account_id=sw_row.account_id,
+            account_name=meta["account_name"],
+            symbol=sw_row.ticker,
+            side="BUY",
+            order_type=f"recurring_{sw_row.frequency}",
+            estimated_notional=sw_row.amount,
+            dry_run=False,
+            broker_order_id=schedule_id,
+            status="deleted",
+            message=f"Deleted Schwab software recurring schedule {schedule_id} ({sw_row.ticker}).",
+        )
+        return {"success": True, "id": schedule_id, "dry_run": False}
 
     try:
         raw = broker_manager.delete_recurring_schedule(schedule_id=schedule_id)

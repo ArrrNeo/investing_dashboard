@@ -813,6 +813,183 @@ class SchwabDirectProvider(BrokerProvider):
         )
         return order_out, {"status_code": resp.status_code, "location": location}
 
+    @staticmethod
+    def _is_non_quantity_rejection(error_text: str) -> bool:
+        """True when a 400 error is due to funds/auth/symbol/market rather than fractional/dollar qty."""
+        lower = (error_text or "").lower()
+        non_qty_markers = (
+            "insufficient",
+            "buying power",
+            "funds",
+            "cash",
+            "not found",
+            "invalid symbol",
+            "unknown symbol",
+            "unauthorized",
+            "forbidden",
+            "market closed",
+            "restricted",
+            "halted",
+            "margin",
+            "account",
+        )
+        return any(m in lower for m in non_qty_markers)
+
+    def place_dollar_equity_order(
+        self,
+        user: AppUser,
+        account_id: str,
+        account_name: str,
+        broker_name: str,
+        symbol: str,
+        amount: float,
+        reference_price: float,
+        carryover_amount: float = 0.0,
+    ) -> dict[str, Any]:
+        """
+        Execute a dollar-denominated MARKET BUY on Schwab for software recurring schedules.
+
+        Execution strategy:
+          1. Try Schwab Trader API notional order (`quantityType: "DOLLARS"`).
+          2. On explicit 400 quantity-format rejection, try fractional share quantity.
+          3. On explicit 400 whole-share-only rejection, buy `floor(budget / price)` whole
+             shares and return any leftover dollars as `new_carryover` (or bank the entire
+             budget into `new_carryover` when `budget < price`).
+        Never retries ambiguous 5xx/network/funds errors to prevent duplicate orders.
+        """
+        acc_hash = self._get_account_hash(account_id)
+        sym = symbol.upper()
+        total_budget = round(float(amount) + float(carryover_amount or 0.0), 2)
+        if total_budget < 1.0:
+            raise ValueError("Order budget must be at least $1.00.")
+
+        url = f"{SCHWAB_TRADER_BASE}/accounts/{acc_hash}/orders"
+
+        # Attempt 1: Notional dollar order (quantityType = DOLLARS)
+        dollars_payload: dict[str, Any] = {
+            "session": "NORMAL",
+            "duration": "DAY",
+            "orderType": "MARKET",
+            "complexOrderStrategyType": "NONE",
+            "orderStrategyType": "SINGLE",
+            "orderLegCollection": [
+                {
+                    "instruction": "BUY",
+                    "quantity": total_budget,
+                    "quantityType": "DOLLARS",
+                    "orderLegType": "EQUITY",
+                    "instrument": {"assetType": "EQUITY", "symbol": sym},
+                }
+            ],
+        }
+        resp = self._request("POST", url, json_body=dollars_payload)
+        if resp.status_code in (200, 201):
+            location = resp.headers.get("Location", "")
+            oid = location.rstrip("/").split("/")[-1] if location else ""
+            est_qty = round(total_budget / reference_price, 6) if reference_price > 0 else 0.0
+            return {
+                "status": "placed",
+                "mode": "dollars",
+                "order_id": oid,
+                "executed_amount": total_budget,
+                "executed_quantity": est_qty,
+                "new_carryover": 0.0,
+                "raw": {"status_code": resp.status_code, "location": location, "mode": "dollars"},
+            }
+
+        last_err_text = resp.text[:400] if resp.text else ""
+        if resp.status_code != 400 or self._is_non_quantity_rejection(last_err_text):
+            raise RuntimeError(f"Schwab dollar order rejected ({resp.status_code}): {last_err_text}")
+
+        if reference_price <= 0:
+            raise RuntimeError(
+                f"Schwab rejected DOLLARS order ({resp.status_code}) and no valid quote is available for share calculation."
+            )
+
+        # Attempt 2: Fractional share quantity (if non-integer)
+        frac_qty = round(total_budget / reference_price, 4)
+        if frac_qty > 0 and frac_qty != float(int(frac_qty)):
+            frac_payload = self._build_equity_payload(
+                symbol=sym,
+                side="BUY",
+                order_type="market",
+                quantity=frac_qty,
+                time_in_force="day",
+                limit_price=None,
+                stop_price=None,
+                extended_hours=False,
+            )
+            resp2 = self._request("POST", url, json_body=frac_payload)
+            if resp2.status_code in (200, 201):
+                location = resp2.headers.get("Location", "")
+                oid = location.rstrip("/").split("/")[-1] if location else ""
+                spent = round(frac_qty * reference_price, 2)
+                return {
+                    "status": "placed",
+                    "mode": "fractional_shares",
+                    "order_id": oid,
+                    "executed_amount": spent,
+                    "executed_quantity": frac_qty,
+                    "new_carryover": 0.0,
+                    "raw": {
+                        "status_code": resp2.status_code,
+                        "location": location,
+                        "mode": "fractional_shares",
+                    },
+                }
+            last_err_text = resp2.text[:400] if resp2.text else last_err_text
+            if resp2.status_code != 400 or self._is_non_quantity_rejection(last_err_text):
+                raise RuntimeError(
+                    f"Schwab fractional order rejected ({resp2.status_code}): {last_err_text}"
+                )
+
+        # Attempt 3: Whole-share fallback + dollar carryover
+        whole_shares = int(total_budget // reference_price)
+        if whole_shares >= 1:
+            whole_payload = self._build_equity_payload(
+                symbol=sym,
+                side="BUY",
+                order_type="market",
+                quantity=whole_shares,
+                time_in_force="day",
+                limit_price=None,
+                stop_price=None,
+                extended_hours=False,
+            )
+            resp3 = self._request("POST", url, json_body=whole_payload)
+            if resp3.status_code in (200, 201):
+                location = resp3.headers.get("Location", "")
+                oid = location.rstrip("/").split("/")[-1] if location else ""
+                spent = round(whole_shares * reference_price, 2)
+                new_carryover = round(max(0.0, total_budget - spent), 2)
+                return {
+                    "status": "placed",
+                    "mode": "whole_shares",
+                    "order_id": oid,
+                    "executed_amount": spent,
+                    "executed_quantity": float(whole_shares),
+                    "new_carryover": new_carryover,
+                    "raw": {
+                        "status_code": resp3.status_code,
+                        "location": location,
+                        "mode": "whole_shares",
+                    },
+                }
+            raise RuntimeError(
+                f"Schwab whole-share order rejected ({resp3.status_code}): {resp3.text[:400]}"
+            )
+
+        # Budget is below 1 whole share and Schwab API rejected fractional orders -> bank as carryover
+        return {
+            "status": "carryover",
+            "mode": "carryover",
+            "order_id": None,
+            "executed_amount": 0.0,
+            "executed_quantity": 0.0,
+            "new_carryover": total_budget,
+            "raw": {"mode": "carryover", "schwab_400": last_err_text},
+        }
+
     def cancel_order(self, user: AppUser, account_id: str, order_id: str) -> Any:
         acc_hash = self._get_account_hash(account_id)
         resp = self._request("DELETE", f"{SCHWAB_TRADER_BASE}/accounts/{acc_hash}/orders/{order_id}")

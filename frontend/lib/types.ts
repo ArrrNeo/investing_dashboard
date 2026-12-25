@@ -333,7 +333,7 @@ export interface AuditLogEntry {
   message: string | null;
 }
 
-// ── Recurring Buys (Robinhood) ──────────────────────────────────────────────
+// ── Recurring Buys (Robinhood native + Schwab software-scheduled) ───────────
 
 export interface RecurringSchedule {
   id: string;
@@ -353,6 +353,10 @@ export interface RecurringSchedule {
   paused_reason: string | null;
   updated_at: string | null;
   dry_run: boolean;
+  execution_mode?: "broker" | "software" | string;
+  carryover_amount?: number;
+  last_executed_date?: string | null;
+  last_error?: string | null;
 }
 
 export interface RecurringCreateRequest {

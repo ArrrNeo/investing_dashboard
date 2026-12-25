@@ -318,3 +318,30 @@ class OrderAuditLog(Base):
     status: Mapped[str] = mapped_column(String, nullable=False)
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
     raw_response: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class SoftwareRecurringSchedule(Base):
+    """Software-managed recurring buy schedules (used for Schwab accounts)."""
+    __tablename__ = "recurring_schedules"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("app_users.id"), nullable=False, index=True)
+    broker_name: Mapped[str] = mapped_column(String, nullable=False, default="Schwab")
+    account_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    account_name: Mapped[str] = mapped_column(String, nullable=False)
+    ticker: Mapped[str] = mapped_column(String, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False, default="active")  # active | paused | canceled
+    frequency: Mapped[str] = mapped_column(String, nullable=False, default="daily")  # daily | weekly | biweekly | monthly
+    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    source_of_funds: Mapped[str] = mapped_column(String, nullable=False, default="buying_power")
+    start_date: Mapped[str] = mapped_column(String, nullable=False)                # YYYY-MM-DD
+    next_investment_date: Mapped[str | None] = mapped_column(String, nullable=True, index=True)  # YYYY-MM-DD
+    last_executed_date: Mapped[str | None] = mapped_column(String, nullable=True)  # YYYY-MM-DD (ET)
+    last_order_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    carryover_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    total_invested: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    total_purchased_quantity: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    paused_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)

@@ -130,7 +130,7 @@ def get_audit_log(
 
 
 # ---------------------------------------------------------------------------
-# Recurring Buys (Robinhood)
+# Recurring Buys (Robinhood direct + Schwab software-scheduled)
 # ---------------------------------------------------------------------------
 
 @router.get("/recurring", response_model=list[RecurringSchedule])
@@ -168,6 +168,8 @@ def update_recurring_schedule(
 ):
     try:
         return trading_service.update_recurring_schedule(current_user, schedule_id, body, db)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
@@ -186,5 +188,7 @@ def delete_recurring_schedule(
         return trading_service.delete_recurring_schedule(
             current_user, schedule_id, db, account_id=account_id, symbol=symbol
         )
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e))

@@ -386,7 +386,7 @@ class AuditLogEntry(BaseModel):
     message: Optional[str] = None
 
 
-# --- Recurring Buys (Robinhood) ---
+# --- Recurring Buys (Robinhood native + Schwab software-scheduled) ---
 
 class RecurringSchedule(BaseModel):
     id: str
@@ -406,6 +406,10 @@ class RecurringSchedule(BaseModel):
     paused_reason: Optional[str] = None
     updated_at: Optional[str] = None
     dry_run: bool = False
+    execution_mode: str = "broker"     # broker (Robinhood API) | software (Schwab scheduler)
+    carryover_amount: float = 0.0
+    last_executed_date: Optional[str] = None
+    last_error: Optional[str] = None
 
 
 class RecurringCreateRequest(BaseModel):

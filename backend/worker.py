@@ -5,12 +5,13 @@ Runs as a separate process alongside uvicorn. Shares the same SQLite DB
 (WAL mode allows concurrent reads from the API server).
 
 Schedule:
-  - Positions:      every 5 min (market open) / 60 min (closed)
-  - Market data:    daily at 16:30 ET + immediate on startup
-  - Fundamentals:   daily at 17:00 ET + immediate on startup
-  - Activities:     every 60 min
-  - Sheets export:  every 15 min (Mon–Fri 9:30–16:15 ET) + daily at 17:45 ET
-  - Priority jobs:  poll every 30 s for user-triggered urgent jobs
+  - Positions:        every 5 min (market open) / 60 min (closed)
+  - Market data:      daily at 16:30 ET + immediate on startup
+  - Fundamentals:     daily at 17:00 ET + immediate on startup
+  - Activities:       every 60 min
+  - Schwab recurring: every 5 min (Mon–Fri 11:00–15:55 ET, non-holiday)
+  - Sheets export:    every 15 min (Mon–Fri 9:30–16:15 ET) + daily at 17:45 ET
+  - Priority jobs:    poll every 30 s for user-triggered urgent jobs
 """
 
 import sys
@@ -44,6 +45,10 @@ from services.auth_service import decrypt_secret
 from services.sheets_export_service import (
     export_user_dashboard,
     is_sheets_export_configured,
+)
+from services.recurring_scheduler_service import (
+    execute_due_schwab_schedules,
+    is_within_execution_window,
 )
 
 logging.basicConfig(
@@ -807,6 +812,39 @@ def job_sheets_export(force: bool = False):
 
 
 # ---------------------------------------------------------------------------
+# Job: Schwab software-managed recurring buy schedules
+# ---------------------------------------------------------------------------
+
+def job_schwab_recurring():
+    if not is_within_execution_window():
+        return
+
+    db = SessionLocal()
+    try:
+        for user in _all_users(db):
+            try:
+                res = execute_due_schwab_schedules(user, db)
+                if res["checked"] > 0:
+                    log.info(
+                        "schwab_recurring (%s): checked=%d executed=%d simulated=%d carryover=%d errors=%d",
+                        user.username,
+                        res["checked"],
+                        res["executed"],
+                        res["simulated"],
+                        res["carryover"],
+                        res["errors"],
+                    )
+                if res["executed"] > 0:
+                    # Trigger a fresh positions sync so updated cash/holdings appear promptly
+                    db.add(WorkerJob(user_id=user.id, job_type="positions", priority=1))
+                    db.commit()
+            except Exception as e:
+                log.error(f"schwab_recurring: user {user.username} failed: {e}")
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------------------
 # Job: Priority queue poll (user-triggered urgent jobs)
 # ---------------------------------------------------------------------------
 
@@ -1036,6 +1074,15 @@ def main():
         trigger=CronTrigger(hour=17, minute=45, timezone="America/New_York"),
         kwargs={"force": True},
         id="sheets_export_nightly",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    # Schwab software-managed recurring buys: every 5 min (self-gated to 11:00–15:55 ET trading days)
+    scheduler.add_job(
+        job_schwab_recurring,
+        trigger=IntervalTrigger(minutes=5),
+        id="schwab_recurring",
         max_instances=1,
         coalesce=True,
     )

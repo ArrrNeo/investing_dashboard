@@ -41,8 +41,10 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Create modal state
-  const rhAccounts = accounts.filter((a) => a.id.startsWith("RH_"));
+  // Create modal state (Robinhood native + Schwab software-scheduled)
+  const eligibleAccounts = accounts.filter(
+    (a) => a.id.startsWith("RH_") || a.id.startsWith("SCHWAB_")
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [newAcctId, setNewAcctId] = useState("");
   const [newSymbol, setNewSymbol] = useState("");
@@ -57,8 +59,8 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
 
   function openCreate() {
     setNewAcctId(
-      rhAccounts.find((a) => a.name.toLowerCase().includes("joint"))?.id ||
-        rhAccounts[0]?.id ||
+      eligibleAccounts.find((a) => a.name.toLowerCase().includes("joint"))?.id ||
+        eligibleAccounts[0]?.id ||
         ""
     );
     setNewSymbol("");
@@ -94,8 +96,10 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
       setErrorMsg(null);
       setNotice(
         res.dry_run
-          ? `[DRY RUN] Simulated creating $${res.amount.toFixed(2)} ${res.frequency} recurring buy for ${res.ticker}. Switch to LIVE TRADING to apply on Robinhood.`
-          : `Created $${res.amount.toFixed(2)} ${res.frequency} recurring buy for ${res.ticker}.`
+          ? `[DRY RUN] Simulated creating $${res.amount.toFixed(2)} ${res.frequency} recurring buy for ${res.ticker} on ${res.broker_name}. Switch to LIVE TRADING to activate.`
+          : res.execution_mode === "software"
+            ? `Created software-scheduled $${res.amount.toFixed(2)} ${res.frequency} recurring buy for ${res.ticker} on ${res.broker_name} (next buy: ${res.next_investment_date || "next market day"}).`
+            : `Created $${res.amount.toFixed(2)} ${res.frequency} recurring buy for ${res.ticker}.`
       );
     },
     onError: (e) => setErrorMsg(e instanceof Error ? e.message : String(e)),
@@ -129,7 +133,7 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
         : `Updated ${vars.symbol}`;
       setNotice(
         res.dry_run
-          ? `[DRY RUN] Simulated: ${actionLabel} (not sent to Robinhood while Dry Run Mode is enabled).`
+          ? `[DRY RUN] Simulated: ${actionLabel} (not applied while Dry Run Mode is enabled).`
           : `${actionLabel} successfully.`
       );
     },
@@ -145,7 +149,7 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
       setErrorMsg(null);
       setNotice(
         res.dry_run
-          ? `[DRY RUN] Simulated deleting ${s.ticker} recurring buy (not sent to Robinhood).`
+          ? `[DRY RUN] Simulated deleting ${s.ticker} recurring buy (not applied while Dry Run Mode is enabled).`
           : `Deleted ${s.ticker} recurring buy.`
       );
     },
@@ -207,7 +211,7 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
           ))}
           <button
             onClick={openCreate}
-            disabled={IS_DEMO || rhAccounts.length === 0}
+            disabled={IS_DEMO || eligibleAccounts.length === 0}
             title={IS_DEMO ? DEMO_READONLY_TOOLTIP : undefined}
             className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed"
           >
@@ -268,7 +272,17 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
                 return (
                   <tr key={s.id} className="hover:bg-gray-900/50">
                     <td className="px-3 py-2.5">
-                      <BrokerBadge broker={s.broker_name} compact />
+                      <div className="flex items-center gap-1">
+                        <BrokerBadge broker={s.broker_name} compact />
+                        {s.execution_mode === "software" && (
+                          <span
+                            title="Software-scheduled recurring buy (executed by background worker during US market hours)"
+                            className="rounded border border-sky-800/70 bg-sky-950/60 px-1 py-0.5 text-[9px] font-semibold uppercase text-sky-300"
+                          >
+                            SW
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-3 py-2.5 text-xs text-gray-300">{s.account_name}</td>
                     <td className="px-3 py-2.5 font-semibold">
@@ -280,7 +294,15 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
                       </Link>
                     </td>
                     <td className="px-3 py-2.5 tabular-nums font-medium">
-                      {hide ? HIDDEN : usd(s.amount)}
+                      <div>{hide ? HIDDEN : usd(s.amount)}</div>
+                      {s.carryover_amount != null && s.carryover_amount > 0 && (
+                        <div
+                          className="text-[10px] font-normal text-sky-400"
+                          title="Banked toward next whole share when Schwab API enforces whole-share orders"
+                        >
+                          +{hide ? HIDDEN : usd(s.carryover_amount)} carryover
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-xs text-gray-300">
                       {FREQ_LABELS[s.frequency] || s.frequency}
@@ -295,15 +317,25 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
                       {hide ? HIDDEN : usd(s.total_invested, 0)}
                     </td>
                     <td className="px-3 py-2.5">
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                          isActive
-                            ? "bg-emerald-900/60 text-emerald-300"
-                            : "bg-amber-900/50 text-amber-300"
-                        }`}
-                      >
-                        {s.state}
-                      </span>
+                      <div className="flex items-center gap-1">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                            isActive
+                              ? "bg-emerald-900/60 text-emerald-300"
+                              : "bg-amber-900/50 text-amber-300"
+                          }`}
+                        >
+                          {s.state}
+                        </span>
+                        {s.last_error && (
+                          <span
+                            title={s.last_error}
+                            className="cursor-help rounded bg-red-900/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-red-300"
+                          >
+                            ERR
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       <div className="flex items-center gap-1.5">
@@ -391,15 +423,15 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
 
             <div className="space-y-3">
               <div className="space-y-1">
-                <label className="text-xs text-gray-400">Robinhood Account</label>
+                <label className="text-xs text-gray-400">Account</label>
                 <select
                   value={newAcctId}
                   onChange={(e) => setNewAcctId(e.target.value)}
                   className="w-full rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm outline-none focus:border-indigo-500"
                 >
-                  {rhAccounts.map((a) => (
+                  {eligibleAccounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.name} — Cash {usd(a.cash_value, 0)}
+                      [{a.broker_name}] {a.name} — Cash {usd(a.cash_value, 0)}
                     </option>
                   ))}
                 </select>
@@ -458,6 +490,15 @@ export function RecurringBuysPanel({ schedules, isLoading, accounts, dryRun }: P
               <div className="text-[11px] text-gray-500">
                 Funding source: <span className="text-gray-300">Buying Power</span>
               </div>
+
+              {newAcctId.startsWith("SCHWAB_") && (
+                <div className="rounded-lg border border-sky-800/60 bg-sky-950/30 px-3 py-2 text-[11px] text-sky-200/90">
+                  <strong>Software-scheduled (Schwab):</strong> Managed locally and executed
+                  automatically by the background worker during US market hours
+                  (11:00 AM–3:55 PM ET). If Schwab&apos;s API requires whole shares, any unused
+                  dollars carry over automatically to the next buy.
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
